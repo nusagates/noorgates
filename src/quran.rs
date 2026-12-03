@@ -388,15 +388,15 @@ mod win32_quran {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread;
     use std::time::Instant;
-    use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
-        BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
-        CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, ExtTextOutW, FillRect,
-        GetTextExtentPoint32W, InvalidateRect, LineTo, MoveToEx, PAINTSTRUCT, PS_SOLID, RoundRect,
-        SelectObject, SetBkMode, SetStretchBltMode, SetTextAlign, SetTextColor,
-        SetTextJustification, StretchBlt, DT_CALCRECT, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_RIGHT,
-        DT_RTLREADING, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, ETO_RTLREADING, FW_BOLD, FW_NORMAL,
-        HALFTONE, HBRUSH, SRCCOPY, TA_RIGHT, TA_TOP, TRANSPARENT,
+        ALTERNATE, BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW,
+        CreatePen, CreatePolygonRgn, CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW,
+        EndPaint, ExtTextOutW, FillRect, GetTextExtentPoint32W, InvalidateRect, LineTo, MoveToEx,
+        PAINTSTRUCT, PS_SOLID, PlgBlt, Polygon, RoundRect, SelectClipRgn, SelectObject, SetBkMode,
+        SetTextAlign, SetTextColor, SetTextJustification, DT_CALCRECT, DT_CENTER, DT_LEFT,
+        DT_NOPREFIX, DT_RIGHT, DT_RTLREADING, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK,
+        ETO_RTLREADING, FW_BOLD, FW_NORMAL, HBRUSH, SRCCOPY, TA_RIGHT, TA_TOP, TRANSPARENT,
     };
     use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -420,6 +420,7 @@ mod win32_quran {
     const WIN_H: i32 = 740;
     const TOP_BAR_H: i32 = 58;
     const WM_SURAH_LOADED: u32 = WM_APP + 10;
+    const WM_NEXT_SURAH_LOADED: u32 = WM_APP + 11;
     const ANIM_TIMER_ID: usize = 2;
 
     const VK_LEFT: u16 = 0x25;
@@ -462,16 +463,20 @@ mod win32_quran {
         error_msg: Option<String>,
         surah_data: Option<SurahData>,
         pages: Vec<(u16, usize, usize)>,
+        next_surah_cache: Option<(u16, SurahData, Vec<(u16, usize, usize)>)>,
+        prev_surah_snapshot: Option<(SurahData, Vec<(u16, usize, usize)>, usize)>,
         current_page: usize,
         open_at_last_page: bool,
         scroll_y: i32,
         total_content_h: i32,
         flip_wav: Vec<u8>,
         anim_started: Option<Instant>,
+        anim_start_t: f32,
         anim_dir: i32, // 1 = next, -1 = prev
         prev_page_before_flip: usize,
         pending_flip_dir: i32,
         hover_corner: i32, // 0=none, 1=bot-left, 2=top-left, -1=bot-right, -2=top-right
+        active_corner: i32,
         dragging_dir: i32, // 0 = none, 1 = next, -1 = prev
         drag_progress: f32,
         drag_start_x: i32,
@@ -546,16 +551,20 @@ mod win32_quran {
                 error_msg: None,
                 surah_data: None,
                 pages: Vec::new(),
+                next_surah_cache: None,
+                prev_surah_snapshot: None,
                 current_page: 0,
                 open_at_last_page: false,
                 scroll_y: 0,
                 total_content_h: 600,
                 flip_wav: build_page_flip_wav(),
                 anim_started: None,
+                anim_start_t: 0.0,
                 anim_dir: 1,
                 prev_page_before_flip: 0,
                 pending_flip_dir: 0,
                 hover_corner: 0,
+                active_corner: 0,
                 dragging_dir: 0,
                 drag_progress: 0.0,
                 drag_start_x: 0,
@@ -609,6 +618,7 @@ mod win32_quran {
 
     fn go_next_page(hwnd: HWND, state: &mut QuranWinState, step: usize) {
         if state.current_page + step < state.pages.len() {
+            state.prev_surah_snapshot = None;
             let np = state.current_page + step;
             trigger_page_flip(hwnd, state, np, 1);
         } else if state.current_surah < 114 {
@@ -622,6 +632,41 @@ mod win32_quran {
                 }
             }
             let next_s = state.current_surah + 1;
+            if let Some((ns, nd, np)) = state.next_surah_cache.take()
+                && ns == next_s
+            {
+                // Preloaded next surah is ready: switch seamlessly with zero loading flash!
+                if let Some(cur_d) = state.surah_data.take() {
+                    let cur_p = std::mem::take(&mut state.pages);
+                    state.prev_surah_snapshot = Some((cur_d, cur_p, state.current_page));
+                }
+                state.current_surah = next_s;
+                state.surah_data = Some(nd);
+                state.pages = np;
+                state.current_page = 0;
+                state.prev_page_before_flip = 0;
+                state.scroll_y = 0;
+                state.anim_dir = 1;
+                state.anim_started = Some(Instant::now());
+                unsafe {
+                    SendMessageW(state.combo_surah, CB_SETCURSEL, (next_s - 1) as usize, 0);
+                    SetTimer(hwnd, ANIM_TIMER_ID, 16, None);
+                    InvalidateRect(hwnd, null(), 0);
+                }
+                if next_s < 114 {
+                    let preload_num = next_s + 1;
+                    let hwnd_val = hwnd as isize;
+                    thread::spawn(move || {
+                        if let Ok(ndata) = load_surah(preload_num) {
+                            let ptr = Box::into_raw(Box::new((preload_num, ndata)));
+                            unsafe {
+                                PostMessageW(hwnd_val as HWND, WM_NEXT_SURAH_LOADED, 0, ptr as isize);
+                            }
+                        }
+                    });
+                }
+                return;
+            }
             state.open_at_last_page = false;
             state.pending_flip_dir = 1;
             unsafe {
@@ -688,9 +733,9 @@ mod win32_quran {
         let has_next = state.current_page + step < state.pages.len() || state.current_surah < 114;
         let has_prev = state.current_page > 0 || state.current_surah > 1;
 
-        // If 2-page mode is active but only 1 page exists on this surah (e.g. Al-Fatihah),
-        // the visible sheet is the right sheet (bx1 + page_w + gap .. bx2).
-        let left_edge = if two_page && state.current_page + 1 >= state.pages.len() {
+        // If 2-page mode is active and only 1 page exists on this surah:
+        // Surah 1 (Al-Fatihah) sits on the left sheet (bx1..bx1+page_w); other trailing single pages sit on the right sheet.
+        let left_edge = if two_page && state.current_page + 1 >= state.pages.len() && state.current_surah != 1 {
             bx1 + page_w + gap
         } else {
             bx1
@@ -961,8 +1006,11 @@ mod win32_quran {
                         if !state_ptr.is_null() {
                             let s = &mut *state_ptr;
                             if let Some(started) = s.anim_started {
-                                if started.elapsed().as_secs_f32() >= 0.30 {
+                                if started.elapsed().as_secs_f32() >= 0.75 {
                                     s.anim_started = None;
+                                    s.anim_start_t = 0.0;
+                                    s.active_corner = 0;
+                                    s.prev_surah_snapshot = None;
                                     KillTimer(hwnd, ANIM_TIMER_ID);
                                 }
                                 InvalidateRect(hwnd, null(), 0);
@@ -989,6 +1037,8 @@ mod win32_quran {
 
                             let corner = hit_test_corner(x, y, w, h, s);
                             if corner != 0 {
+                                s.hover_corner = 0;
+                                s.active_corner = corner;
                                 s.dragging_dir = if corner > 0 { 1 } else { -1 };
                                 s.drag_progress = 0.06;
                                 s.drag_start_x = x;
@@ -1025,7 +1075,22 @@ mod win32_quran {
                                 } else {
                                     (s.drag_start_x - x) as f32 / span
                                 };
-                                s.drag_progress = raw.clamp(0.05, 0.96);
+                                if raw >= 0.92 {
+                                    ReleaseCapture();
+                                    let dir = s.dragging_dir;
+                                    s.dragging_dir = 0;
+                                    s.drag_progress = 0.0;
+                                    s.hover_corner = 0;
+                                    s.anim_start_t = 0.78;
+                                    let step = if is_two_page_spread(w, h) { 2 } else { 1 };
+                                    if dir > 0 {
+                                        go_next_page(hwnd, s, step);
+                                    } else {
+                                        go_prev_page(hwnd, s, step);
+                                    }
+                                } else {
+                                    s.drag_progress = raw.clamp(0.05, 0.91);
+                                }
                                 InvalidateRect(hwnd, null(), 0);
                             } else {
                                 let new_hover = hit_test_corner(x, y, w, h, s);
@@ -1044,20 +1109,26 @@ mod win32_quran {
                         let s = &mut *state_ptr;
                         if s.dragging_dir != 0 {
                             ReleaseCapture();
+                            let release_x = (lparam & 0xFFFF) as i16 as i32;
+                            let is_click = (release_x - s.drag_start_x).abs() <= 6;
                             let dir = s.dragging_dir;
                             let prog = s.drag_progress;
                             s.dragging_dir = 0;
                             s.drag_progress = 0.0;
-                            if prog >= 0.25 {
+                            s.hover_corner = 0;
+                            if is_click || prog >= 0.25 {
                                 let mut client: RECT = std::mem::zeroed();
                                 GetClientRect(hwnd, &mut client);
                                 let step = if is_two_page_spread(client.right - client.left, client.bottom - client.top) { 2 } else { 1 };
+                                s.anim_start_t = if is_click { 0.0 } else { prog };
                                 if dir > 0 {
                                     go_next_page(hwnd, s, step);
                                 } else {
                                     go_prev_page(hwnd, s, step);
                                 }
                             } else {
+                                s.active_corner = 0;
+                                s.anim_start_t = 0.0;
                                 InvalidateRect(hwnd, null(), 0);
                             }
                         }
@@ -1126,6 +1197,24 @@ mod win32_quran {
                             s.scroll_y -= (delta / 120) * 60;
                             update_scrollbar(hwnd, s);
                             InvalidateRect(hwnd, null(), 0);
+                        }
+                    }
+                    0
+                }
+                WM_NEXT_SURAH_LOADED => {
+                    let ptr = lparam as *mut (u16, SurahData);
+                    if !ptr.is_null() {
+                        let (ns, ndata) = *Box::from_raw(ptr);
+                        let state_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut QuranWinState;
+                        if !state_ptr.is_null() {
+                            let s = &mut *state_ptr;
+                            if ns == s.current_surah + 1 {
+                                let npages = paginate_by_mushaf_page(&ndata.ayahs);
+                                s.next_surah_cache = Some((ns, ndata, npages));
+                                if s.mushaf_mode {
+                                    InvalidateRect(hwnd, null(), 0);
+                                }
+                            }
                         }
                     }
                     0
@@ -1250,6 +1339,18 @@ mod win32_quran {
                                         s.open_at_last_page = false;
                                         s.surah_data = Some(data);
                                         s.error_msg = None;
+                                        if surah_num < 114
+                                            && s.next_surah_cache.as_ref().map(|c| c.0) != Some(surah_num + 1)
+                                        {
+                                            let next_num = surah_num + 1;
+                                            let hwnd_val = hwnd as isize;
+                                            thread::spawn(move || {
+                                                if let Ok(ndata) = load_surah(next_num) {
+                                                    let ptr = Box::into_raw(Box::new((next_num, ndata)));
+                                                    PostMessageW(hwnd_val as HWND, WM_NEXT_SURAH_LOADED, 0, ptr as isize);
+                                                }
+                                            });
+                                        }
                                         if s.pending_flip_dir != 0 && s.mushaf_mode {
                                             s.anim_dir = s.pending_flip_dir;
                                             s.pending_flip_dir = 0;
@@ -1821,6 +1922,7 @@ mod win32_quran {
         fx2: i32,
         fy2: i32,
         page_idx: usize,
+        pages: &[(u16, usize, usize)],
         data: &SurahData,
         state: &QuranWinState,
         font_title: *mut core::ffi::c_void,
@@ -1890,7 +1992,7 @@ mod win32_quran {
                 }
             }
 
-            if let Some(&(mushaf_page, start, end)) = state.pages.get(page_idx) {
+            if let Some(&(mushaf_page, start, end)) = pages.get(page_idx) {
                 let is_ornate_page = mushaf_page == 1 || mushaf_page == 2;
                 let ayahs_slice = &data.ayahs[start..end];
 
@@ -2098,154 +2200,248 @@ mod win32_quran {
         }
     }
 
-    unsafe fn paint_corner_curl(
-        dc: *mut core::ffi::c_void,
-        cx: i32,
-        cy: i32,
-        curl: i32,
-        is_left: bool,
-        is_top: bool,
-    ) {
-        unsafe {
-            let dx = if is_left { 1 } else { -1 };
-            let dy = if is_top { 1 } else { -1 };
-            // Revealed parchment/shadow triangle right at the corner
-            let sh_pts = [
-                windows_sys::Win32::Foundation::POINT { x: cx, y: cy },
-                windows_sys::Win32::Foundation::POINT { x: cx + dx * curl, y: cy },
-                windows_sys::Win32::Foundation::POINT { x: cx, y: cy + dy * curl },
-            ];
-            let sh_brush = CreateSolidBrush(rgb(232, 226, 208));
-            let sh_pen = CreatePen(PS_SOLID as i32, 1, rgb(212, 204, 184));
-            let ob = SelectObject(dc, sh_brush);
-            let op = SelectObject(dc, sh_pen);
-            windows_sys::Win32::Graphics::Gdi::Polygon(dc, sh_pts.as_ptr(), 3);
-            SelectObject(dc, op);
-            SelectObject(dc, ob);
-            DeleteObject(sh_pen);
-            DeleteObject(sh_brush);
-
-            // Curled paper flap folded inward
-            let flap_pts = [
-                windows_sys::Win32::Foundation::POINT { x: cx + dx * curl, y: cy },
-                windows_sys::Win32::Foundation::POINT { x: cx, y: cy + dy * curl },
-                windows_sys::Win32::Foundation::POINT { x: cx + dx * curl, y: cy + dy * curl },
-            ];
-            let fl_brush = CreateSolidBrush(rgb(255, 252, 244));
-            let fl_pen = CreatePen(PS_SOLID as i32, 1, rgb(20, 138, 101));
-            let ob2 = SelectObject(dc, fl_brush);
-            let op2 = SelectObject(dc, fl_pen);
-            windows_sys::Win32::Graphics::Gdi::Polygon(dc, flap_pts.as_ptr(), 3);
-            SelectObject(dc, op2);
-            SelectObject(dc, ob2);
-            DeleteObject(fl_pen);
-            DeleteObject(fl_brush);
+    fn clip_rect_halfplane(
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        mx: f32,
+        my: f32,
+        nx: f32,
+        ny: f32,
+    ) -> Vec<(f32, f32)> {
+        let poly = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+        let dist = |px: f32, py: f32| (px - mx) * nx + (py - my) * ny;
+        let mut out = Vec::with_capacity(6);
+        for i in 0..poly.len() {
+            let a = poly[i];
+            let b = poly[(i + 1) % poly.len()];
+            let da = dist(a.0, a.1);
+            let db = dist(b.0, b.1);
+            let a_in = da <= 0.0;
+            let b_in = db <= 0.0;
+            if a_in && b_in {
+                out.push(b);
+            } else if a_in && !b_in {
+                let t = da / (da - db);
+                out.push((a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1)));
+            } else if !a_in && b_in {
+                let t = da / (da - db);
+                out.push((a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1)));
+                out.push(b);
+            }
         }
+        out
     }
 
-    unsafe fn paint_3d_turning_leaf(
+    fn reflect_pt(px: f32, py: f32, mx: f32, my: f32, nx: f32, ny: f32) -> (f32, f32) {
+        let d = (px - mx) * nx + (py - my) * ny;
+        (px - 2.0 * d * nx, py - 2.0 * d * ny)
+    }
+
+    type SheetRef<'a> = (&'a SurahData, &'a [(u16, usize, usize)], usize);
+
+    fn resolve_forward_sheet<'a>(
+        state: &'a QuranWinState,
+        cur_data: &'a SurahData,
+        offset: usize,
+    ) -> Option<SheetRef<'a>> {
+        let idx = state.current_page + offset;
+        if idx < state.pages.len() {
+            return Some((cur_data, &state.pages, idx));
+        }
+        if let Some((ns, nd, np)) = &state.next_surah_cache
+            && *ns == state.current_surah + 1
+        {
+            let n_idx = idx - state.pages.len();
+            if n_idx < np.len() {
+                return Some((nd, np, n_idx));
+            }
+        }
+        None
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn paint_page_peel(
         dc: *mut core::ffi::c_void,
-        spine_x: i32,
+        px1: i32,
         fy1: i32,
+        px2: i32,
         fy2: i32,
-        page_w: i32,
-        page_idx: usize,
-        data: &SurahData,
+        corner: i32,
+        t: f32,
+        under_sheet: Option<SheetRef<'_>>,
+        back_sheet: Option<SheetRef<'_>>,
         state: &QuranWinState,
         font_title: *mut core::ffi::c_void,
         font_bism: *mut core::ffi::c_void,
         font_ar: *mut core::ffi::c_void,
         font_small: *mut core::ffi::c_void,
-        anim_t: f32,
-        flip_dir: i32,
     ) {
         unsafe {
+            let page_w = (px2 - px1).max(60);
             let page_h = (fy2 - fy1).max(100);
-            let leaf_dc = CreateCompatibleDC(dc);
-            let leaf_bmp = CreateCompatibleBitmap(dc, page_w, page_h);
-            let old_bmp = SelectObject(leaf_dc, leaf_bmp);
+            let (cx, cy) = match corner {
+                1 => (px1 as f32, fy2 as f32),
+                2 => (px1 as f32, fy1 as f32),
+                -1 => (px2 as f32, fy2 as f32),
+                _ => (px2 as f32, fy1 as f32),
+            };
+            let dir_x = if corner > 0 { 1.0f32 } else { -1.0f32 };
+            let dir_y = if corner.abs() == 1 { -1.0f32 } else { 1.0f32 };
 
-            let bg_b = CreateSolidBrush(rgb(253, 249, 238));
-            let lr = RECT { left: 0, top: 0, right: page_w, bottom: page_h };
-            FillRect(leaf_dc, &lr, bg_b);
-            DeleteObject(bg_b);
+            let pull_x = cx + dir_x * (t.clamp(0.02, 1.0) * 2.02 * page_w as f32);
+            let pull_y = cy + dir_y * ((t * std::f32::consts::PI).sin() * 0.42 * page_h as f32);
+            let mx = (cx + pull_x) * 0.5;
+            let my = (cy + pull_y) * 0.5;
+            let dx = pull_x - cx;
+            let dy = pull_y - cy;
+            let len = (dx * dx + dy * dy).sqrt().max(1.0);
+            let nx = dx / len;
+            let ny = dy / len;
 
-            paint_single_mushaf_sheet(
-                leaf_dc,
+            let peeled = clip_rect_halfplane(
+                px1 as f32,
+                fy1 as f32,
+                px2 as f32,
+                fy2 as f32,
+                mx,
+                my,
+                nx,
+                ny,
+            );
+            if peeled.len() < 3 {
+                return;
+            }
+
+            // 1. Reveal underneath page crisp 1:1 in the peeled-away region
+            let under_dc = CreateCompatibleDC(dc);
+            let under_bmp = CreateCompatibleBitmap(dc, page_w, page_h);
+            let old_ubmp = SelectObject(under_dc, under_bmp);
+            let ub = CreateSolidBrush(rgb(253, 249, 238));
+            let ur = RECT { left: 0, top: 0, right: page_w, bottom: page_h };
+            FillRect(under_dc, &ur, ub);
+            DeleteObject(ub);
+            if let Some((u_data, u_pages, u_idx)) = under_sheet {
+                paint_single_mushaf_sheet(
+                    under_dc,
+                    0,
+                    0,
+                    page_w,
+                    page_h,
+                    u_idx,
+                    u_pages,
+                    u_data,
+                    state,
+                    font_title,
+                    font_bism,
+                    font_ar,
+                    font_small,
+                );
+            }
+
+            let peeled_pts: Vec<POINT> = peeled
+                .iter()
+                .map(|&(x, y)| POINT {
+                    x: x.round() as i32,
+                    y: y.round() as i32,
+                })
+                .collect();
+            let rgn_under = CreatePolygonRgn(
+                peeled_pts.as_ptr(),
+                peeled_pts.len() as i32,
+                ALTERNATE as i32,
+            );
+            SelectClipRgn(dc, rgn_under);
+            BitBlt(dc, px1, fy1, page_w, page_h, under_dc, 0, 0, SRCCOPY);
+            SelectClipRgn(dc, null_mut());
+            DeleteObject(rgn_under);
+            SelectObject(under_dc, old_ubmp);
+            DeleteObject(under_bmp);
+            DeleteDC(under_dc);
+
+            // 2. Draw reflected backside flap using crisp PlgBlt
+            let flap_pts: Vec<POINT> = peeled
+                .iter()
+                .map(|&(x, y)| {
+                    let (rx, ry) = reflect_pt(x, y, mx, my, nx, ny);
+                    POINT {
+                        x: rx.round() as i32,
+                        y: ry.round() as i32,
+                    }
+                })
+                .collect();
+
+            let back_dc = CreateCompatibleDC(dc);
+            let back_bmp = CreateCompatibleBitmap(dc, page_w, page_h);
+            let old_bbmp = SelectObject(back_dc, back_bmp);
+            let bb = CreateSolidBrush(rgb(245, 239, 222));
+            FillRect(back_dc, &ur, bb);
+            DeleteObject(bb);
+            if let Some((b_data, b_pages, b_idx)) = back_sheet {
+                paint_single_mushaf_sheet(
+                    back_dc,
+                    0,
+                    0,
+                    page_w,
+                    page_h,
+                    b_idx,
+                    b_pages,
+                    b_data,
+                    state,
+                    font_title,
+                    font_bism,
+                    font_ar,
+                    font_small,
+                );
+            }
+
+            // Reflect (TR, TL, BR) so the folded backside page is un-mirrored and readable
+            let r_tr = reflect_pt(px2 as f32, fy1 as f32, mx, my, nx, ny);
+            let r_tl = reflect_pt(px1 as f32, fy1 as f32, mx, my, nx, ny);
+            let r_br = reflect_pt(px2 as f32, fy2 as f32, mx, my, nx, ny);
+            let plg_pts = [
+                POINT { x: r_tr.0.round() as i32, y: r_tr.1.round() as i32 },
+                POINT { x: r_tl.0.round() as i32, y: r_tl.1.round() as i32 },
+                POINT { x: r_br.0.round() as i32, y: r_br.1.round() as i32 },
+            ];
+
+            let rgn_flap = CreatePolygonRgn(
+                flap_pts.as_ptr(),
+                flap_pts.len() as i32,
+                ALTERNATE as i32,
+            );
+            SelectClipRgn(dc, rgn_flap);
+            PlgBlt(
+                dc,
+                plg_pts.as_ptr(),
+                back_dc,
                 0,
                 0,
                 page_w,
                 page_h,
-                page_idx,
-                data,
-                state,
-                font_title,
-                font_bism,
-                font_ar,
-                font_small,
+                null_mut(),
+                0,
+                0,
             );
+            SelectClipRgn(dc, null_mut());
+            DeleteObject(rgn_flap);
 
-            // Project the rendered page into 24 vertical 3D perspective strips curving over the spine
-            let angle = anim_t * std::f32::consts::PI;
-            let cos_a = angle.cos();
-            let sin_a = angle.sin();
-            let on_left_side = if flip_dir > 0 { cos_a > 0.0 } else { cos_a < 0.0 };
-            let scale_x = cos_a.abs().max(0.03);
+            // Crisp fold border around the turned flap
+            let f_pen = CreatePen(PS_SOLID as i32, 1, rgb(172, 160, 134));
+            let null_b = windows_sys::Win32::Graphics::Gdi::GetStockObject(
+                windows_sys::Win32::Graphics::Gdi::NULL_BRUSH as i32,
+            );
+            let op = SelectObject(dc, f_pen);
+            let ob = SelectObject(dc, null_b);
+            Polygon(dc, flap_pts.as_ptr(), flap_pts.len() as i32);
+            SelectObject(dc, ob);
+            SelectObject(dc, op);
+            DeleteObject(f_pen);
 
-            SetStretchBltMode(dc, HALFTONE as i32);
-            let strips = 24i32;
-            for i in 0..strips {
-                let u0 = i as f32 / strips as f32;
-                let u1 = (i + 1) as f32 / strips as f32;
-                let u_mid = (u0 + u1) * 0.5;
-
-                let src_x = if on_left_side {
-                    ((1.0 - u1) * page_w as f32).round() as i32
-                } else {
-                    (u0 * page_w as f32).round() as i32
-                };
-                let src_w = ((u1 - u0) * page_w as f32).round().max(1.0) as i32;
-
-                // 3D arc lift & slight perspective height magnification as page rises toward viewer
-                let lift_y = -(sin_a * 24.0 * (u_mid * std::f32::consts::FRAC_PI_2).sin()).round() as i32;
-                let mag_h = ((sin_a * 0.05 * u_mid) * page_h as f32).round() as i32;
-                let dest_y = fy1 + lift_y - mag_h / 2;
-                let dest_h = (page_h + mag_h).max(40);
-
-                let dx0 = (u0 * page_w as f32 * scale_x).round() as i32;
-                let dx1 = (u1 * page_w as f32 * scale_x).round() as i32;
-                let dest_w = (dx1 - dx0).max(1);
-                let dest_x = if on_left_side {
-                    spine_x - dx1
-                } else {
-                    spine_x + dx0
-                };
-
-                StretchBlt(
-                    dc,
-                    dest_x,
-                    dest_y,
-                    dest_w,
-                    dest_h,
-                    leaf_dc,
-                    src_x,
-                    0,
-                    src_w,
-                    page_h,
-                    SRCCOPY,
-                );
-            }
-
-            // Soft spine shadow strip along the fold crease
-            let sh_x = if on_left_side { spine_x - 5 } else { spine_x };
-            let sh_rect = RECT { left: sh_x, top: fy1, right: sh_x + 5, bottom: fy2 };
-            let sh_b = CreateSolidBrush(rgb(186, 178, 158));
-            FillRect(dc, &sh_rect, sh_b);
-            DeleteObject(sh_b);
-
-            SelectObject(leaf_dc, old_bmp);
-            DeleteObject(leaf_bmp);
-            DeleteDC(leaf_dc);
+            SelectObject(back_dc, old_bbmp);
+            DeleteObject(back_bmp);
+            DeleteDC(back_dc);
         }
     }
 
@@ -2264,7 +2460,10 @@ mod win32_quran {
             let (anim_t, flip_dir) = if state.dragging_dir != 0 {
                 (state.drag_progress, state.dragging_dir)
             } else if let Some(started) = state.anim_started {
-                ((started.elapsed().as_secs_f32() / 0.32).clamp(0.0, 1.0), state.anim_dir)
+                let linear = (started.elapsed().as_secs_f32() / 0.75).clamp(0.0, 1.0);
+                let eased = linear * linear * (3.0 - 2.0 * linear);
+                let t = state.anim_start_t + (1.0 - state.anim_start_t) * eased;
+                (t.clamp(0.0, 1.0), state.anim_dir)
             } else {
                 (1.0f32, state.anim_dir)
             };
@@ -2273,43 +2472,79 @@ mod win32_quran {
 
             if two_page {
                 let spine_x = bx1 + page_w + gap / 2;
-
-                // Right page = current_page
                 let rx1 = bx1 + page_w + gap;
                 let rx2 = bx2;
-                paint_single_mushaf_sheet(
-                    dc,
-                    rx1,
-                    fy1,
-                    rx2,
-                    fy2,
-                    state.current_page,
-                    data,
-                    state,
-                    font_title,
-                    font_bism,
-                    font_ar,
-                    font_small,
-                );
-
-                // Left page = current_page + 1
                 let lx1 = bx1;
                 let lx2 = lx1 + page_w;
-                if state.current_page + 1 < state.pages.len() {
+
+                let (base_data, base_pages, base_idx, base_is_fatihah) =
+                    if state.dragging_dir == 0 && anim_t < 0.99 {
+                        if let Some((ref pd, ref pp, pidx)) = state.prev_surah_snapshot {
+                            let is_fat = state.current_surah == 2 && pp.len() == 1 && pidx == 0;
+                            (pd, pp.as_slice(), pidx, is_fat)
+                        } else {
+                            let pidx = state.prev_page_before_flip.min(state.pages.len().saturating_sub(1));
+                            let is_fat = state.current_surah == 1 && state.pages.len() == 1 && pidx == 0;
+                            (data, state.pages.as_slice(), pidx, is_fat)
+                        }
+                    } else {
+                        let is_fat = state.current_surah == 1 && state.pages.len() == 1 && state.current_page == 0;
+                        (data, state.pages.as_slice(), state.current_page, is_fat)
+                    };
+
+                if base_is_fatihah {
+                    // Surah 1 (Al-Fatihah) starts on the left page like a physical Mushaf
                     paint_single_mushaf_sheet(
                         dc,
                         lx1,
                         fy1,
                         lx2,
                         fy2,
-                        state.current_page + 1,
-                        data,
+                        base_idx,
+                        base_pages,
+                        base_data,
                         state,
                         font_title,
                         font_bism,
                         font_ar,
                         font_small,
                     );
+                } else {
+                    // Right page = base_idx
+                    paint_single_mushaf_sheet(
+                        dc,
+                        rx1,
+                        fy1,
+                        rx2,
+                        fy2,
+                        base_idx,
+                        base_pages,
+                        base_data,
+                        state,
+                        font_title,
+                        font_bism,
+                        font_ar,
+                        font_small,
+                    );
+
+                    // Left page = base_idx + 1
+                    if base_idx + 1 < base_pages.len() {
+                        paint_single_mushaf_sheet(
+                            dc,
+                            lx1,
+                            fy1,
+                            lx2,
+                            fy2,
+                            base_idx + 1,
+                            base_pages,
+                            base_data,
+                            state,
+                            font_title,
+                            font_bism,
+                            font_ar,
+                            font_small,
+                        );
+                    }
                 }
 
                 // Book spine crease
@@ -2323,63 +2558,124 @@ mod win32_quran {
                 FillRect(dc, &spine_rect, sp_brush);
                 DeleteObject(sp_brush);
 
-                // Hover corner curl (all 4 corners supported)
-                if anim_t >= 0.99 && state.dragging_dir == 0 {
-                    let left_edge = if state.current_page + 1 >= state.pages.len() { rx1 } else { lx1 };
-                    match state.hover_corner {
-                        1 => paint_corner_curl(dc, left_edge + 4, fy2 - 4, 40, true, false),
-                        2 => paint_corner_curl(dc, left_edge + 4, fy1 + 4, 40, true, true),
-                        -1 => paint_corner_curl(dc, rx2 - 4, fy2 - 4, 40, false, false),
-                        -2 => paint_corner_curl(dc, rx2 - 4, fy1 + 4, 40, false, true),
-                        _ => {}
-                    }
-                }
-
-                // True 3D perspective curved page flip (old page lifts first, new page unfolds second)
-                if anim_t < 0.99 {
-                    let turning_idx = if state.dragging_dir != 0 {
-                        if flip_dir > 0 {
-                            (state.current_page + 1).min(state.pages.len().saturating_sub(1))
-                        } else {
-                            state.current_page
-                        }
-                    } else if anim_t < 0.5 {
-                        if flip_dir > 0 {
-                            (state.prev_page_before_flip + 1).min(state.pages.len().saturating_sub(1))
-                        } else {
-                            state.prev_page_before_flip.min(state.pages.len().saturating_sub(1))
-                        }
-                    } else if flip_dir > 0 {
-                        state.current_page
+                // Hover corner curl or active diagonal page peel (crisp 1:1 PlgBlt, zero pixelation)
+                if anim_t >= 0.99 && state.dragging_dir == 0 && state.hover_corner != 0 {
+                    let hc = state.hover_corner;
+                    let (px1, px2) = if hc > 0 {
+                        if base_idx + 1 >= base_pages.len() && !base_is_fatihah { (rx1, rx2) } else { (lx1, lx2) }
                     } else {
-                        (state.current_page + 1).min(state.pages.len().saturating_sub(1))
+                        (rx1, rx2)
                     };
-                    paint_3d_turning_leaf(
+                    let (u_sheet, b_sheet) = if hc > 0 {
+                        let back_off = if base_is_fatihah { 1 } else { 2 };
+                        let under_off = if base_is_fatihah { 2 } else { 3 };
+                        (
+                            resolve_forward_sheet(state, data, under_off),
+                            resolve_forward_sheet(state, data, back_off),
+                        )
+                    } else {
+                        (
+                            Some((data, state.pages.as_slice(), state.current_page.saturating_sub(2))),
+                            Some((data, state.pages.as_slice(), state.current_page.saturating_sub(1))),
+                        )
+                    };
+                    paint_page_peel(
                         dc,
-                        spine_x,
+                        px1,
                         fy1,
+                        px2,
                         fy2,
-                        page_w,
-                        turning_idx,
-                        data,
+                        hc,
+                        0.15,
+                        u_sheet,
+                        b_sheet,
                         state,
                         font_title,
                         font_bism,
                         font_ar,
                         font_small,
+                    );
+                } else if anim_t < 0.99 {
+                    let c = if state.active_corner != 0 {
+                        state.active_corner
+                    } else if flip_dir > 0 {
+                        1
+                    } else {
+                        -1
+                    };
+                    let (px1, px2) = if flip_dir > 0 {
+                        if base_idx + 1 >= base_pages.len() && !base_is_fatihah { (rx1, rx2) } else { (lx1, lx2) }
+                    } else {
+                        (rx1, rx2)
+                    };
+                    let (u_sheet, b_sheet) = if state.dragging_dir != 0 {
+                        if flip_dir > 0 {
+                            let back_off = if base_is_fatihah { 1 } else { 2 };
+                            let under_off = if base_is_fatihah { 2 } else { 3 };
+                            (
+                                resolve_forward_sheet(state, data, under_off),
+                                resolve_forward_sheet(state, data, back_off),
+                            )
+                        } else {
+                            (
+                                Some((data, state.pages.as_slice(), state.current_page.saturating_sub(2))),
+                                Some((data, state.pages.as_slice(), state.current_page.saturating_sub(1))),
+                            )
+                        }
+                    } else if flip_dir > 0 {
+                        let new_right = Some((data, state.pages.as_slice(), state.current_page));
+                        let new_left = if state.current_page + 1 < state.pages.len() {
+                            Some((data, state.pages.as_slice(), state.current_page + 1))
+                        } else {
+                            new_right
+                        };
+                        (new_left, new_right)
+                    } else {
+                        let new_right = Some((data, state.pages.as_slice(), state.current_page));
+                        let new_left = if state.current_page + 1 < state.pages.len() {
+                            Some((data, state.pages.as_slice(), state.current_page + 1))
+                        } else {
+                            new_right
+                        };
+                        (new_right, new_left)
+                    };
+                    paint_page_peel(
+                        dc,
+                        px1,
+                        fy1,
+                        px2,
+                        fy2,
+                        c,
                         anim_t,
-                        flip_dir,
+                        u_sheet,
+                        b_sheet,
+                        state,
+                        font_title,
+                        font_bism,
+                        font_ar,
+                        font_small,
                     );
                 }
+                let _ = spine_x;
             } else {
+                let (s_data, s_pages, s_idx) = if state.dragging_dir == 0 && anim_t < 0.99 {
+                    if let Some((ref pd, ref pp, pidx)) = state.prev_surah_snapshot {
+                        (pd, pp.as_slice(), pidx)
+                    } else {
+                        (data, state.pages.as_slice(), state.prev_page_before_flip.min(state.pages.len().saturating_sub(1)))
+                    }
+                } else {
+                    (data, state.pages.as_slice(), state.current_page)
+                };
                 paint_single_mushaf_sheet(
                     dc,
                     bx1,
                     fy1,
                     bx2,
                     fy2,
-                    state.current_page,
-                    data,
+                    s_idx,
+                    s_pages,
+                    s_data,
                     state,
                     font_title,
                     font_bism,
@@ -2387,34 +2683,76 @@ mod win32_quran {
                     font_small,
                 );
 
-                if anim_t >= 0.99 && state.dragging_dir == 0 {
-                    match state.hover_corner {
-                        1 => paint_corner_curl(dc, bx1 + 4, fy2 - 4, 38, true, false),
-                        2 => paint_corner_curl(dc, bx1 + 4, fy1 + 4, 38, true, true),
-                        -1 => paint_corner_curl(dc, bx2 - 4, fy2 - 4, 38, false, false),
-                        -2 => paint_corner_curl(dc, bx2 - 4, fy1 + 4, 38, false, true),
-                        _ => {}
-                    }
-                }
-
-                if anim_t < 0.99 {
-                    let fold_edge = if flip_dir > 0 {
-                        bx1 + ((page_w as f32) * (1.0 - anim_t)).round() as i32
+                if anim_t >= 0.99 && state.dragging_dir == 0 && state.hover_corner != 0 {
+                    let hc = state.hover_corner;
+                    let u_sheet = if hc > 0 {
+                        resolve_forward_sheet(state, data, 1)
                     } else {
-                        bx1 + ((page_w as f32) * anim_t).round() as i32
+                        Some((data, state.pages.as_slice(), state.current_page.saturating_sub(1)))
                     };
-                    let leaf_w = (16 + (36.0 * (anim_t * std::f32::consts::PI).sin()).round() as i32).min(page_w / 3);
-                    let lx1 = (fold_edge - leaf_w / 2).max(bx1);
-                    let lx2 = (fold_edge + leaf_w / 2).min(bx2);
-                    let leaf_brush = CreateSolidBrush(rgb(236, 228, 208));
-                    let leaf_pen = CreatePen(PS_SOLID as i32, 1, rgb(200, 188, 162));
-                    let ob = SelectObject(dc, leaf_brush);
-                    let op = SelectObject(dc, leaf_pen);
-                    RoundRect(dc, lx1, fy1 + 4, lx2, fy2 - 4, 8, 8);
-                    SelectObject(dc, op);
-                    SelectObject(dc, ob);
-                    DeleteObject(leaf_pen);
-                    DeleteObject(leaf_brush);
+                    let b_sheet = if hc > 0 {
+                        resolve_forward_sheet(state, data, 1)
+                    } else {
+                        Some((data, state.pages.as_slice(), state.current_page.saturating_sub(1)))
+                    };
+                    paint_page_peel(
+                        dc,
+                        bx1,
+                        fy1,
+                        bx2,
+                        fy2,
+                        hc,
+                        0.15,
+                        u_sheet,
+                        b_sheet,
+                        state,
+                        font_title,
+                        font_bism,
+                        font_ar,
+                        font_small,
+                    );
+                } else if anim_t < 0.99 {
+                    let c = if state.active_corner != 0 {
+                        state.active_corner
+                    } else if flip_dir > 0 {
+                        1
+                    } else {
+                        -1
+                    };
+                    let (u_sheet, b_sheet) = if state.dragging_dir != 0 {
+                        if flip_dir > 0 {
+                            (
+                                resolve_forward_sheet(state, data, 1),
+                                resolve_forward_sheet(state, data, 1),
+                            )
+                        } else {
+                            (
+                                Some((data, state.pages.as_slice(), state.current_page.saturating_sub(1))),
+                                Some((data, state.pages.as_slice(), state.current_page.saturating_sub(1))),
+                            )
+                        }
+                    } else {
+                        (
+                            Some((data, state.pages.as_slice(), state.current_page)),
+                            Some((data, state.pages.as_slice(), state.prev_page_before_flip.min(state.pages.len().saturating_sub(1)))),
+                        )
+                    };
+                    paint_page_peel(
+                        dc,
+                        bx1,
+                        fy1,
+                        bx2,
+                        fy2,
+                        c,
+                        anim_t,
+                        u_sheet,
+                        b_sheet,
+                        state,
+                        font_title,
+                        font_bism,
+                        font_ar,
+                        font_small,
+                    );
                 }
             }
 

@@ -102,7 +102,7 @@ mod win32_gui {
     const ID_CHIP_15M: i32 = 121;
     const ID_BTN_POMODORO: i32 = 122;
     const ID_BTN_QURAN: i32 = 123;
-    const ID_BTN_POMODORO_CFG: i32 = 124;
+    const ID_BTN_SETTINGS: i32 = 124;
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum PomodoroPhase {
@@ -140,6 +140,7 @@ mod win32_gui {
         target: DateTime<Local>,
         label: String,
         sound: SoundSelection,
+        reminds_left: Option<u32>,
     }
 
     struct GuiState {
@@ -162,7 +163,7 @@ mod win32_gui {
         input_msg: HWND,
         btn_add_alarm: HWND,
         btn_pomodoro: HWND,
-        btn_pomodoro_cfg: HWND,
+        btn_settings: HWND,
         btn_del_alarm: HWND,
         btn_clear_alarms: HWND,
         list_header_lbl: HWND,
@@ -181,6 +182,11 @@ mod win32_gui {
         custom_file: Option<PathBuf>,
         preview_stop: Option<Arc<AtomicBool>>,
         ringing: bool,
+        overlay_lock: crate::overlay::OverlayLockMode,
+        overlay_auto_close_secs: Option<u32>,
+        sound_repeats: u32,
+        remind_repeats: u32,
+        break_overlay_stop: Option<Arc<AtomicBool>>,
     }
 
     fn to_wide(s: &str) -> Vec<u16> {
@@ -361,19 +367,40 @@ mod win32_gui {
         }
     }
 
-    unsafe fn open_pomodoro_settings_dialog(
+    struct AppSettings {
+        focus_mins: u32,
+        short_mins: u32,
+        long_mins: u32,
+        overlay_lock: crate::overlay::OverlayLockMode,
+        overlay_auto_close_secs: Option<u32>,
+        sound_repeats: u32,
+        remind_repeats: u32,
+    }
+
+    unsafe fn open_settings_dialog(
         owner: HWND,
-        cur_focus: u32,
-        cur_short: u32,
-        cur_long: u32,
-    ) -> Option<(u32, u32, u32)> {
+        cur: &AppSettings,
+    ) -> Option<AppSettings> {
+        use crate::overlay::{MathQuizTopic, OverlayLockMode};
+
         struct DlgData {
             ed_focus: HWND,
             ed_short: HWND,
             ed_long: HWND,
-            result: Option<(u32, u32, u32)>,
+            combo_mode: HWND,
+            lbl_secs: HWND,
+            ed_secs: HWND,
+            lbl_math: HWND,
+            combo_math: HWND,
+            combo_autoclose: HWND,
+            lbl_autoclose_secs: HWND,
+            ed_autoclose_secs: HWND,
+            ed_sound_repeats: HWND,
+            ed_remind_repeats: HWND,
+            result: Option<AppSettings>,
             done: bool,
             font: *mut core::ffi::c_void,
+            font_bold: *mut core::ffi::c_void,
             bg_brush: HBRUSH,
         }
 
@@ -402,24 +429,133 @@ mod win32_gui {
                     }
                     WM_COMMAND => {
                         let id = (wparam & 0xFFFF) as i32;
+                        let code = ((wparam >> 16) & 0xFFFF) as u32;
                         let p = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut DlgData;
                         if p.is_null() {
                             return 0;
                         }
                         let d = &mut *p;
-                        if id == 1 {
+                        if id == 16 && code == CBN_SELCHANGE {
+                            let sel = SendMessageW(d.combo_mode, CB_GETCURSEL, 0, 0) as i32;
+                            let show_secs = if sel == 1 { SW_SHOW } else { SW_HIDE };
+                            let show_math = if sel == 2 { SW_SHOW } else { SW_HIDE };
+                            ShowWindow(d.lbl_secs, show_secs);
+                            ShowWindow(d.ed_secs, show_secs);
+                            EnableWindow(d.ed_secs, if sel == 1 { 1 } else { 0 });
+                            ShowWindow(d.lbl_math, show_math);
+                            ShowWindow(d.combo_math, show_math);
+                        } else if id == 22 && code == CBN_SELCHANGE {
+                            let sel = SendMessageW(d.combo_autoclose, CB_GETCURSEL, 0, 0) as i32;
+                            let show_ac = if sel == 1 { SW_SHOW } else { SW_HIDE };
+                            ShowWindow(d.lbl_autoclose_secs, show_ac);
+                            ShowWindow(d.ed_autoclose_secs, show_ac);
+                            EnableWindow(d.ed_autoclose_secs, if sel == 1 { 1 } else { 0 });
+                        } else if id == 1 {
                             let f = get_text(d.ed_focus).trim().parse::<u32>().unwrap_or(0);
                             let s = get_text(d.ed_short).trim().parse::<u32>().unwrap_or(0);
                             let l = get_text(d.ed_long).trim().parse::<u32>().unwrap_or(0);
-                            if (1..=180).contains(&f) && (1..=120).contains(&s) && (1..=120).contains(&l) {
-                                d.result = Some((f, s, l));
-                                d.done = true;
-                                DestroyWindow(hwnd);
-                            } else {
-                                let w_err = to_wide("Masukkan angka menit yang valid (Fokus 1-180, Istirahat 1-120).");
+                            if !((1..=180).contains(&f) && (1..=120).contains(&s) && (1..=120).contains(&l)) {
+                                let w_err = to_wide("Masukkan angka menit Pomodoro yang valid (Fokus 1-180, Istirahat 1-120).");
                                 let w_t = to_wide("Input Tidak Valid");
                                 MessageBoxW(hwnd, w_err.as_ptr(), w_t.as_ptr(), MB_OK | MB_ICONERROR);
+                                return 0;
                             }
+
+                            let sel = SendMessageW(d.combo_mode, CB_GETCURSEL, 0, 0) as i32;
+                            let lock_mode = match sel {
+                                0 => OverlayLockMode::Free,
+                                1 => {
+                                    let raw = get_text(d.ed_secs);
+                                    let trimmed = raw.trim();
+                                    let secs = if let Ok(n) = trimmed.parse::<u32>() {
+                                        Some(n)
+                                    } else if let Ok(dur) = crate::parse_duration(trimmed) {
+                                        Some(dur.num_seconds().max(0) as u32)
+                                    } else {
+                                        None
+                                    };
+                                    if let Some(sec) = secs
+                                        && (1..=3600).contains(&sec)
+                                    {
+                                        OverlayLockMode::TimedSeconds(sec)
+                                    } else {
+                                        let w_err = to_wide("Masukkan durasi kunci 1-3600 detik (contoh: 30 atau 1m).");
+                                        let w_t = to_wide("Input Tidak Valid");
+                                        MessageBoxW(hwnd, w_err.as_ptr(), w_t.as_ptr(), MB_OK | MB_ICONERROR);
+                                        return 0;
+                                    }
+                                }
+                                _ => {
+                                    let topic = match SendMessageW(d.combo_math, CB_GETCURSEL, 0, 0) as i32 {
+                                        1 => MathQuizTopic::AddSub,
+                                        2 => MathQuizTopic::Multiply,
+                                        3 => MathQuizTopic::Division,
+                                        4 => MathQuizTopic::PowerRoot,
+                                        5 => MathQuizTopic::Integral,
+                                        6 => MathQuizTopic::Matrix,
+                                        7 => MathQuizTopic::CalculusMixed,
+                                        _ => MathQuizTopic::Mixed,
+                                    };
+                                    OverlayLockMode::MathQuiz(topic)
+                                }
+                            };
+
+                            let ac_sel = SendMessageW(d.combo_autoclose, CB_GETCURSEL, 0, 0) as i32;
+                            let auto_close_secs = if ac_sel == 1 {
+                                let raw = get_text(d.ed_autoclose_secs);
+                                let trimmed = raw.trim();
+                                let secs = if let Ok(n) = trimmed.parse::<u32>() {
+                                    Some(n)
+                                } else if let Ok(dur) = crate::parse_duration(trimmed) {
+                                    Some(dur.num_seconds().max(0) as u32)
+                                } else {
+                                    None
+                                };
+                                if let Some(sec) = secs
+                                    && (3..=3600).contains(&sec)
+                                {
+                                    Some(sec)
+                                } else {
+                                    let w_err = to_wide("Masukkan durasi auto-close 3-3600 detik.");
+                                    let w_t = to_wide("Input Tidak Valid");
+                                    MessageBoxW(hwnd, w_err.as_ptr(), w_t.as_ptr(), MB_OK | MB_ICONERROR);
+                                    return 0;
+                                }
+                            } else {
+                                None
+                            };
+
+                            let sound_repeats = match get_text(d.ed_sound_repeats).trim().parse::<u32>() {
+                                Ok(n) if n <= 50 => n,
+                                _ => {
+                                    let w_err = to_wide("Ulang suara harus antara 0 (terus-menerus) sampai 50.");
+                                    let w_t = to_wide("Input Tidak Valid");
+                                    MessageBoxW(hwnd, w_err.as_ptr(), w_t.as_ptr(), MB_OK | MB_ICONERROR);
+                                    return 0;
+                                }
+                            };
+
+                            let remind_repeats = match get_text(d.ed_remind_repeats).trim().parse::<u32>() {
+                                Ok(n) if n <= 10 => n,
+                                _ => {
+                                    let w_err = to_wide("Ingatkan ulang harus antara 0 sampai 10 kali.");
+                                    let w_t = to_wide("Input Tidak Valid");
+                                    MessageBoxW(hwnd, w_err.as_ptr(), w_t.as_ptr(), MB_OK | MB_ICONERROR);
+                                    return 0;
+                                }
+                            };
+
+                            d.result = Some(AppSettings {
+                                focus_mins: f,
+                                short_mins: s,
+                                long_mins: l,
+                                overlay_lock: lock_mode,
+                                overlay_auto_close_secs: auto_close_secs,
+                                sound_repeats,
+                                remind_repeats,
+                            });
+                            d.done = true;
+                            DestroyWindow(hwnd);
                         } else if id == 2 {
                             d.done = true;
                             DestroyWindow(hwnd);
@@ -441,7 +577,7 @@ mod win32_gui {
 
         unsafe {
             let hinst = GetModuleHandleW(null());
-            let cls = to_wide("NoorGatesPomoDlg");
+            let cls = to_wide("NoorGatesSettingsDlg");
             let bg_brush = CreateSolidBrush(rgb(248, 250, 249));
             let wc = WNDCLASSW {
                 style: CS_HREDRAW | CS_VREDRAW,
@@ -459,22 +595,34 @@ mod win32_gui {
 
             let face = to_wide("Segoe UI");
             let font = CreateFontW(15, 0, 0, 0, FW_NORMAL as i32, 0, 0, 0, 0, 0, 0, 0, 0, face.as_ptr());
+            let font_bold = CreateFontW(15, 0, 0, 0, FW_BOLD as i32, 0, 0, 0, 0, 0, 0, 0, 0, face.as_ptr());
 
             let mut data = DlgData {
                 ed_focus: null_mut(),
                 ed_short: null_mut(),
                 ed_long: null_mut(),
+                combo_mode: null_mut(),
+                lbl_secs: null_mut(),
+                ed_secs: null_mut(),
+                lbl_math: null_mut(),
+                combo_math: null_mut(),
+                combo_autoclose: null_mut(),
+                lbl_autoclose_secs: null_mut(),
+                ed_autoclose_secs: null_mut(),
+                ed_sound_repeats: null_mut(),
+                ed_remind_repeats: null_mut(),
                 result: None,
                 done: false,
                 font,
+                font_bold,
                 bg_brush,
             };
 
-            let dw = 310;
-            let dh = 228;
+            let dw = 408;
+            let dh = 490;
             let sw = GetSystemMetrics(SM_CXSCREEN);
             let sh = GetSystemMetrics(SM_CYSCREEN);
-            let title = to_wide("Atur Waktu Pomodoro");
+            let title = to_wide("Pengaturan NoorGates");
             let dlg = CreateWindowExW(
                 0,
                 cls.as_ptr(),
@@ -491,16 +639,162 @@ mod win32_gui {
             );
 
             if !dlg.is_null() {
-                let l1 = create_child(dlg, "STATIC", "Fokus (menit):", SS_NOPREFIX, 18, 20, 170, 22, 10);
-                let l2 = create_child(dlg, "STATIC", "Istirahat Pendek (menit):", SS_NOPREFIX, 18, 56, 170, 22, 11);
-                let l3 = create_child(dlg, "STATIC", "Istirahat Panjang (menit):", SS_NOPREFIX, 18, 92, 170, 22, 12);
-                data.ed_focus = create_child(dlg, "EDIT", &cur_focus.to_string(), WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32, 196, 18, 80, 24, 13);
-                data.ed_short = create_child(dlg, "EDIT", &cur_short.to_string(), WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32, 196, 54, 80, 24, 14);
-                data.ed_long = create_child(dlg, "EDIT", &cur_long.to_string(), WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32, 196, 90, 80, 24, 15);
-                let btn_ok = create_child(dlg, "BUTTON", "Simpan", windows_sys::Win32::UI::WindowsAndMessaging::BS_DEFPUSHBUTTON as u32 | WS_TABSTOP, 64, 138, 96, 30, 1);
-                let btn_cancel = create_child(dlg, "BUTTON", "Batal", windows_sys::Win32::UI::WindowsAndMessaging::BS_PUSHBUTTON as u32 | WS_TABSTOP, 172, 138, 96, 30, 2);
+                let sec1 = create_child(dlg, "STATIC", "Timer Pomodoro", SS_NOPREFIX, 18, 14, 200, 20, 100);
+                set_font(sec1, data.font_bold);
+                let l1 = create_child(dlg, "STATIC", "Fokus (menit):", SS_NOPREFIX, 18, 42, 180, 22, 10);
+                let l2 = create_child(dlg, "STATIC", "Istirahat Pendek (menit):", SS_NOPREFIX, 18, 74, 180, 22, 11);
+                let l3 = create_child(dlg, "STATIC", "Istirahat Panjang (menit):", SS_NOPREFIX, 18, 106, 180, 22, 12);
+                data.ed_focus = create_child(dlg, "EDIT", &cur.focus_mins.to_string(), WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32, 214, 40, 164, 24, 13);
+                data.ed_short = create_child(dlg, "EDIT", &cur.short_mins.to_string(), WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32, 214, 72, 164, 24, 14);
+                data.ed_long = create_child(dlg, "EDIT", &cur.long_mins.to_string(), WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32, 214, 104, 164, 24, 15);
 
-                for h in [l1, l2, l3, data.ed_focus, data.ed_short, data.ed_long, btn_ok, btn_cancel] {
+                let sec2 = create_child(dlg, "STATIC", "Layar Penuh & Pengingat Alarm", SS_NOPREFIX, 18, 144, 280, 20, 101);
+                set_font(sec2, data.font_bold);
+                let l4 = create_child(dlg, "STATIC", "Mode tutup blok:", SS_NOPREFIX, 18, 174, 140, 22, 17);
+                data.combo_mode = create_child(
+                    dlg,
+                    "COMBOBOX",
+                    "",
+                    CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
+                    162,
+                    171,
+                    216,
+                    140,
+                    16,
+                );
+                for opt in [
+                    "Bebas ditutup (ESC / Klik)",
+                    "Terkunci selama N detik",
+                    "Soal Matematika",
+                ] {
+                    let w = to_wide(opt);
+                    SendMessageW(data.combo_mode, CB_ADDSTRING, 0, w.as_ptr() as isize);
+                }
+
+                let (init_sel, init_secs, init_topic) = match cur.overlay_lock {
+                    OverlayLockMode::Free => (0isize, 30u32, MathQuizTopic::Mixed),
+                    OverlayLockMode::TimedSeconds(s) => (1isize, s, MathQuizTopic::Mixed),
+                    OverlayLockMode::MathQuiz(t) => (2isize, 30u32, t),
+                };
+                SendMessageW(data.combo_mode, CB_SETCURSEL, init_sel as usize, 0);
+
+                data.lbl_secs = create_child(dlg, "STATIC", "Durasi kunci (detik):", SS_NOPREFIX, 18, 210, 180, 22, 18);
+                data.ed_secs = create_child(
+                    dlg,
+                    "EDIT",
+                    &init_secs.to_string(),
+                    WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
+                    214,
+                    208,
+                    164,
+                    24,
+                    19,
+                );
+                let init_show_secs = if init_sel == 1 { SW_SHOW } else { SW_HIDE };
+                ShowWindow(data.lbl_secs, init_show_secs);
+                ShowWindow(data.ed_secs, init_show_secs);
+                EnableWindow(data.ed_secs, if init_sel == 1 { 1 } else { 0 });
+
+                data.lbl_math = create_child(dlg, "STATIC", "Jenis soal:", SS_NOPREFIX, 18, 210, 140, 22, 20);
+                data.combo_math = create_child(
+                    dlg,
+                    "COMBOBOX",
+                    "",
+                    CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
+                    162,
+                    207,
+                    216,
+                    180,
+                    21,
+                );
+                for topic_lbl in [
+                    "Campuran (+, -, ×, ÷)",
+                    "Penjumlahan & Pengurangan",
+                    "Perkalian",
+                    "Pembagian",
+                    "Pangkat, Akar & Log",
+                    "Integral Tentu",
+                    "Matriks 2×2 (Det & Trace)",
+                    "Equation Lengkap (∫, ∑, lim, C, Matriks)",
+                ] {
+                    let w = to_wide(topic_lbl);
+                    SendMessageW(data.combo_math, CB_ADDSTRING, 0, w.as_ptr() as isize);
+                }
+                let topic_idx = match init_topic {
+                    MathQuizTopic::Mixed => 0usize,
+                    MathQuizTopic::AddSub => 1usize,
+                    MathQuizTopic::Multiply => 2usize,
+                    MathQuizTopic::Division => 3usize,
+                    MathQuizTopic::PowerRoot => 4usize,
+                    MathQuizTopic::Integral => 5usize,
+                    MathQuizTopic::Matrix => 6usize,
+                    MathQuizTopic::CalculusMixed => 7usize,
+                };
+                SendMessageW(data.combo_math, CB_SETCURSEL, topic_idx, 0);
+                let init_show_math = if init_sel == 2 { SW_SHOW } else { SW_HIDE };
+                ShowWindow(data.lbl_math, init_show_math);
+                ShowWindow(data.combo_math, init_show_math);
+
+                let l6 = create_child(dlg, "STATIC", "Tampil layar penuh:", SS_NOPREFIX, 18, 248, 140, 22, 23);
+                data.combo_autoclose = create_child(
+                    dlg,
+                    "COMBOBOX",
+                    "",
+                    CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
+                    162,
+                    245,
+                    216,
+                    120,
+                    22,
+                );
+                for ac_opt in [
+                    "Permanen (sampai ditutup/event)",
+                    "Auto-close setelah N detik",
+                ] {
+                    let w = to_wide(ac_opt);
+                    SendMessageW(data.combo_autoclose, CB_ADDSTRING, 0, w.as_ptr() as isize);
+                }
+                let (ac_sel, ac_secs) = match cur.overlay_auto_close_secs {
+                    None => (0usize, 30u32),
+                    Some(s) => (1usize, s),
+                };
+                SendMessageW(data.combo_autoclose, CB_SETCURSEL, ac_sel, 0);
+
+                data.lbl_autoclose_secs = create_child(dlg, "STATIC", "Auto-close (detik):", SS_NOPREFIX, 18, 284, 180, 22, 24);
+                data.ed_autoclose_secs = create_child(
+                    dlg,
+                    "EDIT",
+                    &ac_secs.to_string(),
+                    WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
+                    214,
+                    282,
+                    164,
+                    24,
+                    25,
+                );
+                let show_ac = if ac_sel == 1 { SW_SHOW } else { SW_HIDE };
+                ShowWindow(data.lbl_autoclose_secs, show_ac);
+                ShowWindow(data.ed_autoclose_secs, show_ac);
+                EnableWindow(data.ed_autoclose_secs, if ac_sel == 1 { 1 } else { 0 });
+
+                let l7 = create_child(dlg, "STATIC", "Ulang suara (0 = terus):", SS_NOPREFIX, 18, 322, 180, 22, 26);
+                data.ed_sound_repeats = create_child(dlg, "EDIT", &cur.sound_repeats.to_string(), WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32, 214, 320, 164, 24, 27);
+
+                let l8 = create_child(dlg, "STATIC", "Ingatkan ulang (kali / 1m):", SS_NOPREFIX, 18, 356, 180, 22, 28);
+                data.ed_remind_repeats = create_child(dlg, "EDIT", &cur.remind_repeats.to_string(), WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32, 214, 354, 164, 24, 29);
+
+                let btn_ok = create_child(dlg, "BUTTON", "Simpan", windows_sys::Win32::UI::WindowsAndMessaging::BS_DEFPUSHBUTTON as u32 | WS_TABSTOP, 98, 404, 98, 30, 1);
+                let btn_cancel = create_child(dlg, "BUTTON", "Batal", windows_sys::Win32::UI::WindowsAndMessaging::BS_PUSHBUTTON as u32 | WS_TABSTOP, 210, 404, 98, 30, 2);
+
+                for h in [
+                    l1, l2, l3, l4, data.lbl_secs, data.lbl_math, l6,
+                    data.lbl_autoclose_secs, l7, l8,
+                    data.ed_focus, data.ed_short, data.ed_long,
+                    data.combo_mode, data.ed_secs, data.combo_math,
+                    data.combo_autoclose, data.ed_autoclose_secs,
+                    data.ed_sound_repeats, data.ed_remind_repeats,
+                    btn_ok, btn_cancel,
+                ] {
                     set_font(h, data.font);
                 }
 
@@ -515,6 +809,7 @@ mod win32_gui {
             }
 
             DeleteObject(font);
+            DeleteObject(font_bold);
             DeleteObject(bg_brush);
             data.result
         }
@@ -572,7 +867,7 @@ mod win32_gui {
                 input_msg: null_mut(),
                 btn_add_alarm: null_mut(),
                 btn_pomodoro: null_mut(),
-                btn_pomodoro_cfg: null_mut(),
+                btn_settings: null_mut(),
                 btn_del_alarm: null_mut(),
                 btn_clear_alarms: null_mut(),
                 list_header_lbl: null_mut(),
@@ -601,6 +896,11 @@ mod win32_gui {
                 custom_file: None,
                 preview_stop: None,
                 ringing: false,
+                overlay_lock: crate::overlay::OverlayLockMode::Free,
+                overlay_auto_close_secs: None,
+                sound_repeats: 0,
+                remind_repeats: 0,
+                break_overlay_stop: None,
             });
             let state_ptr = Box::into_raw(state);
 
@@ -728,11 +1028,11 @@ mod win32_gui {
                     rgb(18, 105, 76),
                     12,
                 ),
-                ID_BTN_POMODORO_CFG => (
+                ID_BTN_SETTINGS => (
                     rgb(255, 255, 255),
-                    rgb(255, 243, 224),
-                    rgb(245, 212, 160),
-                    rgb(166, 92, 10),
+                    rgb(235, 241, 245),
+                    rgb(200, 214, 224),
+                    rgb(44, 62, 80),
                     12,
                 ),
                 ID_BTN_POMODORO => {
@@ -856,20 +1156,32 @@ mod win32_gui {
                             SS_NOPREFIX,
                             rx,
                             18,
-                            162,
+                            136,
                             22,
                             ID_RIGHT_CLOCK,
                         );
                         set_font(s.right_clock_lbl, s.font_bold);
+
+                        s.btn_settings = create_child(
+                            hwnd,
+                            "BUTTON",
+                            "Pengaturan",
+                            BS_OWNERDRAW | WS_TABSTOP,
+                            rx + rw - 242,
+                            14,
+                            80,
+                            28,
+                            ID_BTN_SETTINGS,
+                        );
 
                         s.btn_quran = create_child(
                             hwnd,
                             "BUTTON",
                             "Al-Qur'an",
                             BS_OWNERDRAW | WS_TABSTOP,
-                            rx + rw - 210,
+                            rx + rw - 156,
                             14,
-                            92,
+                            74,
                             28,
                             ID_BTN_QURAN,
                         );
@@ -877,11 +1189,11 @@ mod win32_gui {
                         s.btn_widget = create_child(
                             hwnd,
                             "BUTTON",
-                            "Buka Widget",
+                            "Widget",
                             BS_OWNERDRAW | WS_TABSTOP,
-                            rx + rw - 110,
+                            rx + rw - 76,
                             14,
-                            110,
+                            76,
                             28,
                             ID_BTN_WIDGET,
                         );
@@ -941,20 +1253,9 @@ mod win32_gui {
                             BS_OWNERDRAW | WS_TABSTOP,
                             rx + 212,
                             206,
-                            rw - 268,
+                            rw - 226,
                             24,
                             ID_BTN_POMODORO,
-                        );
-                        s.btn_pomodoro_cfg = create_child(
-                            hwnd,
-                            "BUTTON",
-                            "Atur",
-                            BS_OWNERDRAW | WS_TABSTOP,
-                            rx + rw - 52,
-                            206,
-                            38,
-                            24,
-                            ID_BTN_POMODORO_CFG,
                         );
 
                         s.input_time = create_child(hwnd, "EDIT", "5m", WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32, rx + 14, 238, 86, 26, ID_INPUT_TIME);
@@ -1171,6 +1472,9 @@ mod win32_gui {
                                 s.pomodoro.active = false;
                                 s.pomodoro.target = None;
                                 s.pomodoro.pending_next = false;
+                                if let Some(stop) = s.break_overlay_stop.take() {
+                                    stop.store(true, Ordering::SeqCst);
+                                }
                                 s.pomodoro_shared.active.store(false, Ordering::SeqCst);
                                 set_text(
                                     s.btn_pomodoro,
@@ -1208,23 +1512,41 @@ mod win32_gui {
                                 set_text(s.status_lbl, &format!("Pomodoro #1 [Fokus {f_mins}m] dimulai!"));
                             }
                         }
-                        ID_BTN_POMODORO_CFG => {
-                            if let Some((f, sh, lg)) = open_pomodoro_settings_dialog(
-                                hwnd,
-                                s.pomodoro.focus_mins,
-                                s.pomodoro.short_mins,
-                                s.pomodoro.long_mins,
-                            ) {
-                                s.pomodoro.focus_mins = f;
-                                s.pomodoro.short_mins = sh;
-                                s.pomodoro.long_mins = lg;
+                        ID_BTN_SETTINGS => {
+                            let cur = AppSettings {
+                                focus_mins: s.pomodoro.focus_mins,
+                                short_mins: s.pomodoro.short_mins,
+                                long_mins: s.pomodoro.long_mins,
+                                overlay_lock: s.overlay_lock,
+                                overlay_auto_close_secs: s.overlay_auto_close_secs,
+                                sound_repeats: s.sound_repeats,
+                                remind_repeats: s.remind_repeats,
+                            };
+                            if let Some(next) = open_settings_dialog(hwnd, &cur) {
+                                s.pomodoro.focus_mins = next.focus_mins;
+                                s.pomodoro.short_mins = next.short_mins;
+                                s.pomodoro.long_mins = next.long_mins;
+                                s.overlay_lock = next.overlay_lock;
+                                s.overlay_auto_close_secs = next.overlay_auto_close_secs;
+                                s.sound_repeats = next.sound_repeats;
+                                s.remind_repeats = next.remind_repeats;
                                 if !s.pomodoro.active {
-                                    set_text(s.btn_pomodoro, &format!("Pomodoro {f}/{sh}"));
+                                    set_text(
+                                        s.btn_pomodoro,
+                                        &format!("Pomodoro {}/{}", next.focus_mins, next.short_mins),
+                                    );
                                     InvalidateRect(s.btn_pomodoro, null(), 0);
                                 }
+                                let ac_desc = match next.overlay_auto_close_secs {
+                                    None => "Permanen".to_string(),
+                                    Some(sec) => format!("Auto-close {sec}d"),
+                                };
                                 set_text(
                                     s.status_lbl,
-                                    &format!("Pomodoro diatur: Fokus {f}m, Istirahat {sh}m, Panjang {lg}m."),
+                                    &format!(
+                                        "Pengaturan disimpan ({}/{}/{}m | {ac_desc} | Ulang suara: {}x | Ingatkan: {}x).",
+                                        next.focus_mins, next.short_mins, next.long_mins, next.sound_repeats, next.remind_repeats
+                                    ),
                                 );
                             }
                         }
@@ -1289,6 +1611,7 @@ mod win32_gui {
                                         target,
                                         label: label.clone(),
                                         sound,
+                                        reminds_left: None,
                                     });
                                     s.alarms.sort_by_key(|a| a.target);
                                     refresh_alarm_listbox(s, Local::now());
@@ -1373,35 +1696,68 @@ mod win32_gui {
                             } else {
                                 let rem = p_target.signed_duration_since(now).num_seconds();
                                 if rem <= 0 {
-                                    s.pomodoro.target = None;
-                                    s.pomodoro.pending_next = true;
-                                    s.ringing = true;
-                                    let label = match s.pomodoro.phase {
+                                    s.pomodoro.pending_next = false;
+                                    match s.pomodoro.phase {
                                         PomodoroPhase::Focus => {
                                             s.pomodoro.completed_focus += 1;
-                                            if s.pomodoro.completed_focus % 4 == 0 {
-                                                format!("Fokus #{} selesai! Istirahat panjang {} menit.", s.pomodoro.completed_focus, s.pomodoro.long_mins)
+                                            let (next_phase, mins) = if s.pomodoro.completed_focus % 4 == 0 {
+                                                (PomodoroPhase::LongBreak, s.pomodoro.long_mins)
                                             } else {
-                                                format!("Fokus #{} selesai! Istirahat {} menit.", s.pomodoro.completed_focus, s.pomodoro.short_mins)
+                                                (PomodoroPhase::ShortBreak, s.pomodoro.short_mins)
+                                            };
+                                            let label = if next_phase == PomodoroPhase::LongBreak {
+                                                format!("Fokus #{} selesai! Istirahat panjang {} menit.", s.pomodoro.completed_focus, mins)
+                                            } else {
+                                                format!("Fokus #{} selesai! Istirahat {} menit.", s.pomodoro.completed_focus, mins)
+                                            };
+                                            let next_target = Local::now() + chrono::Duration::minutes(mins as i64);
+                                            s.pomodoro.phase = next_phase;
+                                            s.pomodoro.target = Some(next_target);
+                                            let phase_u8 = if next_phase == PomodoroPhase::LongBreak { 2 } else { 1 };
+                                            s.pomodoro_shared.phase.store(phase_u8, Ordering::SeqCst);
+                                            s.pomodoro_shared.paused.store(false, Ordering::SeqCst);
+                                            s.pomodoro_shared.target_epoch.store(next_target.timestamp(), Ordering::SeqCst);
+
+                                            if let Some(prev_stop) = s.break_overlay_stop.take() {
+                                                prev_stop.store(true, Ordering::SeqCst);
                                             }
+                                            let break_stop = Arc::new(AtomicBool::new(false));
+                                            s.break_overlay_stop = Some(Arc::clone(&break_stop));
+                                            let sound = s.pomodoro.sound.clone();
+                                            let lock_mode = s.overlay_lock;
+                                            let ac_secs = s.overlay_auto_close_secs;
+                                            let snd_rep = s.sound_repeats;
+                                            set_text(s.status_lbl, &label);
+                                            thread::spawn(move || {
+                                                crate::trigger_alarm_themed_with_options(
+                                                    &label,
+                                                    sound,
+                                                    crate::overlay::OverlayTheme::PomodoroBreak,
+                                                    lock_mode,
+                                                    ac_secs,
+                                                    snd_rep,
+                                                    Some(break_stop),
+                                                );
+                                            });
                                         }
                                         PomodoroPhase::ShortBreak | PomodoroPhase::LongBreak => {
-                                            format!("Istirahat selesai! Siap Fokus #{}?", s.pomodoro.completed_focus + 1)
+                                            if let Some(stop) = s.break_overlay_stop.take() {
+                                                stop.store(true, Ordering::SeqCst);
+                                            }
+                                            let next_target = Local::now() + chrono::Duration::minutes(s.pomodoro.focus_mins as i64);
+                                            s.pomodoro.phase = PomodoroPhase::Focus;
+                                            s.pomodoro.target = Some(next_target);
+                                            s.pomodoro_shared.phase.store(0, Ordering::SeqCst);
+                                            s.pomodoro_shared.paused.store(false, Ordering::SeqCst);
+                                            s.pomodoro_shared.target_epoch.store(next_target.timestamp(), Ordering::SeqCst);
+
+                                            let label = format!("Istirahat selesai! Saatnya Fokus #{} kembali.", s.pomodoro.completed_focus + 1);
+                                            set_text(s.status_lbl, &label);
+                                            thread::spawn(move || {
+                                                crate::sound::play_break_done_tts();
+                                            });
                                         }
-                                    };
-                                    let theme = match s.pomodoro.phase {
-                                        PomodoroPhase::Focus => crate::overlay::OverlayTheme::PomodoroBreak,
-                                        PomodoroPhase::ShortBreak | PomodoroPhase::LongBreak => {
-                                            crate::overlay::OverlayTheme::Alarm
-                                        }
-                                    };
-                                    let sound = s.pomodoro.sound.clone();
-                                    let hwnd_val = hwnd as isize;
-                                    set_text(s.status_lbl, &label);
-                                    thread::spawn(move || {
-                                        crate::trigger_alarm_themed(&label, sound, theme);
-                                        PostMessageW(hwnd_val as HWND, WM_ALARM_DONE, 0, 0);
-                                    });
+                                    }
                                 } else {
                                     let phase_name = match s.pomodoro.phase {
                                         PomodoroPhase::Focus => "Fokus",
@@ -1426,14 +1782,37 @@ mod win32_gui {
                             && let Some(idx) = s.alarms.iter().position(|a| a.target <= now)
                         {
                             let alarm = s.alarms.remove(idx);
+                            let rem_left = alarm.reminds_left.unwrap_or(s.remind_repeats);
+                            if rem_left > 0 {
+                                let base_lbl = alarm.label.split(" (Pengingat #").next().unwrap_or(&alarm.label).to_string();
+                                let next_num = s.remind_repeats.saturating_sub(rem_left) + 1;
+                                s.alarms.push(CustomAlarm {
+                                    target: now + chrono::Duration::minutes(1),
+                                    label: format!("{base_lbl} (Pengingat #{next_num})"),
+                                    sound: alarm.sound.clone(),
+                                    reminds_left: Some(rem_left - 1),
+                                });
+                                s.alarms.sort_by_key(|a| a.target);
+                            }
                             refresh_alarm_listbox(s, now);
                             s.ringing = true;
                             let label = alarm.label;
                             let sound = alarm.sound;
+                            let lock_mode = s.overlay_lock;
+                            let ac_secs = s.overlay_auto_close_secs;
+                            let snd_rep = s.sound_repeats;
                             let hwnd_val = hwnd as isize;
                             set_text(s.status_lbl, &format!("Alarm '{label}' berbunyi!"));
                             thread::spawn(move || {
-                                crate::trigger_alarm(&label, sound);
+                                crate::trigger_alarm_themed_with_options(
+                                    &label,
+                                    sound,
+                                    crate::overlay::OverlayTheme::Alarm,
+                                    lock_mode,
+                                    ac_secs,
+                                    snd_rep,
+                                    None,
+                                );
                                 PostMessageW(hwnd_val as HWND, WM_ALARM_DONE, 0, 0);
                             });
                         } else if now.timestamp() != s.last_list_refresh_sec && !s.alarms.is_empty() {
@@ -1455,14 +1834,31 @@ mod win32_gui {
                                     s.last_triggered = Some((today, row_idx));
                                     s.ringing = true;
                                     let sound = current_sound_selection(s).unwrap_or(SoundSelection::Preset(SoundPreset::MelodiLucu));
+                                    let lock_mode = s.overlay_lock;
+                                    let ac_secs = s.overlay_auto_close_secs;
+                                    let snd_rep = s.sound_repeats;
                                     let label = format!("Waktu {name} ({}) telah tiba!", city.name);
+                                    if s.remind_repeats > 0 {
+                                        s.alarms.push(CustomAlarm {
+                                            target: now + chrono::Duration::minutes(1),
+                                            label: format!("{label} (Pengingat #1)"),
+                                            sound: sound.clone(),
+                                            reminds_left: Some(s.remind_repeats - 1),
+                                        });
+                                        s.alarms.sort_by_key(|a| a.target);
+                                        refresh_alarm_listbox(s, now);
+                                    }
                                     let hwnd_val = hwnd as isize;
                                     set_text(s.status_lbl, &format!("Alarm {name} berbunyi!"));
                                     thread::spawn(move || {
-                                        crate::trigger_alarm_themed(
+                                        crate::trigger_alarm_themed_with_options(
                                             &label,
                                             sound,
                                             crate::overlay::OverlayTheme::Prayer,
+                                            lock_mode,
+                                            ac_secs,
+                                            snd_rep,
+                                            None,
                                         );
                                         PostMessageW(hwnd_val as HWND, WM_ALARM_DONE, 0, 0);
                                     });

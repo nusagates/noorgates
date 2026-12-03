@@ -271,13 +271,31 @@ fn wait_until(target_dt: DateTime<Local>, label: &str) -> Result<(), String> {
 }
 
 pub(crate) fn trigger_alarm(label: &str, sound: SoundSelection) {
-    trigger_alarm_themed(label, sound, overlay::OverlayTheme::Alarm);
+    trigger_alarm_themed(
+        label,
+        sound,
+        overlay::OverlayTheme::Alarm,
+        overlay::OverlayLockMode::Free,
+    );
 }
 
 pub(crate) fn trigger_alarm_themed(
     label: &str,
     sound: SoundSelection,
     theme: overlay::OverlayTheme,
+    lock_mode: overlay::OverlayLockMode,
+) {
+    trigger_alarm_themed_with_options(label, sound, theme, lock_mode, None, 0, None);
+}
+
+pub(crate) fn trigger_alarm_themed_with_options(
+    label: &str,
+    sound: SoundSelection,
+    theme: overlay::OverlayTheme,
+    lock_mode: overlay::OverlayLockMode,
+    auto_close_secs: Option<u32>,
+    sound_repeats: u32,
+    external_stop: Option<Arc<AtomicBool>>,
 ) {
     println!("========================================");
     println!("  ALARM!  {label}");
@@ -285,13 +303,34 @@ pub(crate) fn trigger_alarm_themed(
     println!("========================================");
     println!("Klik layar atau tekan ENTER di terminal untuk mematikan...");
 
-    let stop = Arc::new(AtomicBool::new(false));
+    let stop = external_stop.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
     let stop_reader = Arc::clone(&stop);
     let stop_overlay = Arc::clone(&stop);
+    let stop_sound = Arc::new(AtomicBool::new(false));
+    let stop_sound_watcher = Arc::clone(&stop_sound);
+    let stop_for_sound_watcher = Arc::clone(&stop);
     let overlay_label = label.to_string();
 
     let overlay_handle = thread::spawn(move || {
-        overlay::show(&overlay_label, theme, stop_overlay);
+        overlay::show(
+            &overlay_label,
+            theme,
+            lock_mode,
+            auto_close_secs,
+            stop_overlay,
+        );
+    });
+
+    // Auto-mute audio after 90s to save battery if left unattended, while keeping overlay open.
+    thread::spawn(move || {
+        let started = std::time::Instant::now();
+        while !stop_for_sound_watcher.load(Ordering::SeqCst) {
+            if started.elapsed() >= StdDuration::from_secs(90) {
+                break;
+            }
+            thread::sleep(StdDuration::from_millis(250));
+        }
+        stop_sound_watcher.store(true, Ordering::SeqCst);
     });
 
     thread::spawn(move || {
@@ -304,9 +343,11 @@ pub(crate) fn trigger_alarm_themed(
         }
     });
 
-    sound::play_loop(&sound, &stop);
+    sound::play_loop_with_repeat(&sound, &stop_sound, sound_repeats);
 
     let _ = overlay_handle.join();
+    stop.store(true, Ordering::SeqCst);
+    stop_sound.store(true, Ordering::SeqCst);
     println!("Alarm dimatikan.");
 }
 

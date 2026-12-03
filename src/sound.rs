@@ -95,11 +95,23 @@ fn notes_for_preset(preset: SoundPreset) -> &'static [(u32, u32, u64)] {
     }
 }
 
-pub fn play_loop(selection: &SoundSelection, stop: &Arc<AtomicBool>) {
+pub fn play_loop_with_repeat(
+    selection: &SoundSelection,
+    stop: &Arc<AtomicBool>,
+    max_repeats: u32,
+) {
     match selection {
         SoundSelection::Preset(preset) => {
+            let mut played = 0u32;
             while !stop.load(Ordering::SeqCst) {
+                if max_repeats > 0 && played >= max_repeats {
+                    break;
+                }
                 play_preset_once(*preset, Some(stop));
+                played += 1;
+                if max_repeats > 0 && played >= max_repeats {
+                    break;
+                }
                 for _ in 0..4 {
                     if stop.load(Ordering::SeqCst) {
                         break;
@@ -109,10 +121,10 @@ pub fn play_loop(selection: &SoundSelection, stop: &Arc<AtomicBool>) {
             }
         }
         SoundSelection::CustomFile(path) => {
-            if !play_custom_file_loop(path, stop) {
+            if !play_custom_file_loop_with_repeat(path, stop, max_repeats) {
                 // Fallback to chime if the audio file cannot be opened
                 let fallback = SoundSelection::Preset(SoundPreset::MelodiLucu);
-                play_loop(&fallback, stop);
+                play_loop_with_repeat(&fallback, stop, max_repeats);
             }
         }
     }
@@ -202,7 +214,11 @@ mod mci {
     }
 }
 
-fn play_custom_file_loop(path: &Path, stop: &Arc<AtomicBool>) -> bool {
+fn play_custom_file_loop_with_repeat(
+    path: &Path,
+    stop: &Arc<AtomicBool>,
+    max_repeats: u32,
+) -> bool {
     #[cfg(target_os = "windows")]
     {
         let alias = "alarm_main_audio";
@@ -214,10 +230,15 @@ fn play_custom_file_loop(path: &Path, stop: &Arc<AtomicBool>) -> bool {
             return false;
         }
 
+        let mut played = 0u32;
         while !stop.load(Ordering::SeqCst) {
             if let Ok(mode) = mci::send(&format!("status {alias} mode"))
                 && mode.trim().eq_ignore_ascii_case("stopped")
             {
+                played += 1;
+                if max_repeats > 0 && played >= max_repeats {
+                    break;
+                }
                 let _ = mci::send(&format!("play {alias} from 0"));
             }
             thread::sleep(Duration::from_millis(150));
@@ -229,7 +250,7 @@ fn play_custom_file_loop(path: &Path, stop: &Arc<AtomicBool>) -> bool {
 
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (path, stop);
+        let _ = (path, stop, max_repeats);
         false
     }
 }
@@ -263,6 +284,28 @@ fn play_custom_file_preview(path: &Path, stop: &Arc<AtomicBool>, max_dur: Durati
     {
         let _ = (path, stop, max_dur);
     }
+}
+
+const BREAK_DONE_TTS_MP3: &[u8] = include_bytes!("../assets/break_done_tts.mp3");
+
+pub fn play_break_done_tts() {
+    let dir = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("NoorGates");
+    let _ = std::fs::create_dir_all(&dir);
+    let audio_path = dir.join("break_done_tts.mp3");
+
+    let needs_write = match std::fs::metadata(&audio_path) {
+        Ok(meta) => meta.len() != BREAK_DONE_TTS_MP3.len() as u64,
+        Err(_) => true,
+    };
+    if needs_write {
+        let _ = std::fs::write(&audio_path, BREAK_DONE_TTS_MP3);
+    }
+
+    let stop = Arc::new(AtomicBool::new(false));
+    play_custom_file_preview(&audio_path, &stop, Duration::from_secs(10));
 }
 
 #[cfg(test)]
