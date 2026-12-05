@@ -381,8 +381,12 @@ fn winhttp_get(host: &str, path: &str) -> Result<String, String> {
 #[cfg(target_os = "windows")]
 mod win32_quran {
     use super::{Ayah, SURAH_NAMES, SurahData, build_page_flip_wav, load_surah, paginate_by_mushaf_page, to_arabic_numerals};
+    use serde::{Deserialize, Serialize};
+    use std::cell::RefCell;
     use std::ffi::OsStr;
+    use std::fs;
     use std::os::windows::ffi::OsStrExt;
+    use std::path::PathBuf;
     use std::ptr::{null, null_mut};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -403,17 +407,19 @@ mod win32_quran {
     use windows_sys::Win32::UI::Controls::SetScrollInfo;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, ReleaseCapture, SetCapture};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetMessageW,
-        GetScrollInfo, GetSystemMetrics, GetWindowLongPtrW, KillTimer, LoadCursorW, LoadIconW,
-        MSG, PostMessageW, PostQuitMessage, RegisterClassW, SCROLLINFO, SendMessageW, SetTimer,
-        SetWindowLongPtrW, SetWindowTextW, ShowWindow, TranslateMessage, BS_PUSHBUTTON,
-        CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, IDC_ARROW, IDI_APPLICATION, SB_LINEDOWN,
-        SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBTRACK, SB_VERT, SIF_ALL, SIF_PAGE, SIF_POS,
-        SIF_RANGE, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, WM_APP, WM_COMMAND, WM_CREATE,
+        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+        DispatchMessageW, GetClientRect, GetCursorPos, GetMessageW, GetScrollInfo,
+        GetSystemMetrics, GetWindowLongPtrW, KillTimer, LoadCursorW, LoadIconW, MSG,
+        PostMessageW, PostQuitMessage, RegisterClassW, SCROLLINFO, SendMessageW, SetTimer,
+        SetWindowLongPtrW, SetWindowTextW, ShowWindow, TrackPopupMenu, TranslateMessage,
+        BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, IDC_ARROW, IDI_APPLICATION,
+        MF_STRING, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBTRACK, SB_VERT,
+        SIF_ALL, SIF_PAGE, SIF_POS, SIF_RANGE, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW,
+        TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN, WM_APP, WM_COMMAND, WM_CREATE,
         WM_CTLCOLORDLG, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WM_SETFONT, WM_SIZE, WM_TIMER,
-        WM_VSCROLL, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW, WS_TABSTOP,
-        WS_VISIBLE, WS_VSCROLL,
+        WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WM_RBUTTONUP, WM_SETFONT, WM_SIZE,
+        WM_TIMER, WM_VSCROLL, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+        WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
     };
 
     const WIN_W: i32 = 1040;
@@ -440,6 +446,60 @@ mod win32_quran {
     const ID_BTN_TAJWID: i32 = 407;
     const ID_BTN_TAJWID_INFO: i32 = 408;
     const ID_BTN_TOGGLE_TRANS: i32 = 406;
+    const ID_BTN_STYLE: i32 = 409;
+    const ID_BTN_BOOKMARK: i32 = 410;
+
+    #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+    struct QuranBookmark {
+        surah: u16,
+        page: usize,
+        kudus_style: bool,
+        mushaf_mode: bool,
+        #[serde(default)]
+        pinned_surah: Option<u16>,
+        #[serde(default)]
+        pinned_page: Option<usize>,
+        #[serde(default)]
+        pinned_ayah: Option<u16>,
+    }
+
+    fn bookmark_file_path() -> PathBuf {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("NoorGates")
+            .join("quran_bookmark.json")
+    }
+
+    fn load_bookmark() -> Option<QuranBookmark> {
+        let p = bookmark_file_path();
+        let raw = fs::read_to_string(p).ok()?;
+        let bm: QuranBookmark = serde_json::from_str(&raw).ok()?;
+        if (1..=114).contains(&bm.surah) {
+            Some(bm)
+        } else {
+            None
+        }
+    }
+
+    fn save_bookmark(state: &QuranWinState) {
+        let p = bookmark_file_path();
+        if let Some(parent) = p.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let bm = QuranBookmark {
+            surah: state.current_surah,
+            page: state.current_page,
+            kudus_style: state.kudus_style,
+            mushaf_mode: state.mushaf_mode,
+            pinned_surah: state.pinned_bookmark.map(|x| x.0),
+            pinned_page: state.pinned_bookmark.map(|x| x.1),
+            pinned_ayah: state.pinned_bookmark.and_then(|x| x.2),
+        };
+        if let Ok(json) = serde_json::to_string_pretty(&bm) {
+            let _ = fs::write(p, json);
+        }
+    }
 
     struct QuranWinState {
         is_open: Arc<AtomicBool>,
@@ -454,8 +514,14 @@ mod win32_quran {
         btn_tajwid: HWND,
         btn_tajwid_info: HWND,
         btn_trans: HWND,
+        btn_style: HWND,
+        btn_bookmark: HWND,
         current_surah: u16,
         mushaf_mode: bool,
+        kudus_style: bool,
+        resume_page: Option<usize>,
+        pinned_bookmark: Option<(u16, usize, Option<u16>)>,
+        rendered_token_hits: RefCell<Vec<(RECT, usize, u16)>>,
         sound_on: bool,
         tajwid_on: bool,
         show_translation: bool,
@@ -542,8 +608,14 @@ mod win32_quran {
                 btn_tajwid: null_mut(),
                 btn_tajwid_info: null_mut(),
                 btn_trans: null_mut(),
+                btn_style: null_mut(),
+                btn_bookmark: null_mut(),
                 current_surah: 1,
-                mushaf_mode: true, // Default: Mushaf Mode
+                mushaf_mode: true,
+                kudus_style: false, // Default: Mushaf Mode
+                resume_page: None,
+                pinned_bookmark: None,
+                rendered_token_hits: RefCell::new(Vec::new()),
                 sound_on: true,
                 tajwid_on: true,
                 show_translation: true,
@@ -571,7 +643,7 @@ mod win32_quran {
             });
             let state_ptr = Box::into_raw(state);
 
-            let title = to_wide("NoorGates — Mushaf Al-Qur'an (Rasm Utsmani)");
+            let title = to_wide(crate::i18n::tr("qr.title"));
             let hwnd = CreateWindowExW(
                 0,
                 class_name.as_ptr(),
@@ -607,6 +679,31 @@ mod win32_quran {
             DeleteObject(font_ui);
             DeleteObject(font_bold);
             DeleteObject(bg_brush);
+        }
+    }
+
+    unsafe fn update_bookmark_btn_label(s: &QuranWinState) {
+        unsafe {
+            let is_en = crate::i18n::current_lang() == crate::i18n::Lang::En;
+            let lbl = match s.pinned_bookmark {
+                Some((ps, _pp, Some(pa))) => {
+                    if is_en {
+                        format!("★ Surah {ps}:{pa}")
+                    } else {
+                        format!("★ QS {ps}:{pa}")
+                    }
+                }
+                Some((ps, _pp, None)) => {
+                    if is_en {
+                        format!("★ Surah {ps}")
+                    } else {
+                        format!("★ QS {ps}")
+                    }
+                }
+                None => crate::i18n::tr("qr.bookmark").to_string(),
+            };
+            let w_lbl = to_wide(&lbl);
+            SetWindowTextW(s.btn_bookmark, w_lbl.as_ptr());
         }
     }
 
@@ -917,7 +1014,7 @@ mod win32_quran {
                         s.btn_mode = create_child(
                             hwnd,
                             "BUTTON",
-                            "Mode: Mushaf",
+                            crate::i18n::tr("qr.mode_mushaf"),
                             BS_PUSHBUTTON as u32 | WS_TABSTOP,
                             330,
                             14,
@@ -930,7 +1027,7 @@ mod win32_quran {
                         s.btn_sound = create_child(
                             hwnd,
                             "BUTTON",
-                            "Suara: ON",
+                            crate::i18n::tr("qr.sound_on"),
                             BS_PUSHBUTTON as u32 | WS_TABSTOP,
                             448,
                             14,
@@ -943,7 +1040,7 @@ mod win32_quran {
                         s.btn_tajwid = create_child(
                             hwnd,
                             "BUTTON",
-                            "Tajwid: ON",
+                            crate::i18n::tr("qr.tajwid_on"),
                             BS_PUSHBUTTON as u32 | WS_TABSTOP,
                             538,
                             14,
@@ -969,7 +1066,7 @@ mod win32_quran {
                         s.btn_trans = create_child(
                             hwnd,
                             "BUTTON",
-                            "Terjemahan: ON",
+                            crate::i18n::tr("qr.trans_on"),
                             BS_PUSHBUTTON as u32 | WS_TABSTOP,
                             668,
                             14,
@@ -978,9 +1075,62 @@ mod win32_quran {
                             ID_BTN_TOGGLE_TRANS,
                         );
                         SendMessageW(s.btn_trans, WM_SETFONT, s.font_ui as usize, 1);
-                        EnableWindow(s.btn_trans, 0); // Disabled in Mushaf mode
 
-                        start_load_surah(hwnd, s, 1);
+                        s.btn_style = create_child(
+                            hwnd,
+                            "BUTTON",
+                            crate::i18n::tr("qr.style_madinah"),
+                            BS_PUSHBUTTON as u32 | WS_TABSTOP,
+                            668,
+                            14,
+                            104,
+                            30,
+                            ID_BTN_STYLE,
+                        );
+                        SendMessageW(s.btn_style, WM_SETFONT, s.font_ui as usize, 1);
+
+                        s.btn_bookmark = create_child(
+                            hwnd,
+                            "BUTTON",
+                            crate::i18n::tr("qr.bookmark"),
+                            BS_PUSHBUTTON as u32 | WS_TABSTOP,
+                            778,
+                            14,
+                            116,
+                            30,
+                            ID_BTN_BOOKMARK,
+                        );
+                        SendMessageW(s.btn_bookmark, WM_SETFONT, s.font_ui as usize, 1);
+
+                        if let Some(bm) = load_bookmark() {
+                            s.kudus_style = bm.kudus_style;
+                            s.mushaf_mode = bm.mushaf_mode;
+                            s.resume_page = Some(bm.page);
+                            if let (Some(ps), Some(pp)) = (bm.pinned_surah, bm.pinned_page) {
+                                s.pinned_bookmark = Some((ps, pp, bm.pinned_ayah));
+                            }
+                            update_bookmark_btn_label(s);
+                            let w_style = to_wide(if s.kudus_style {
+                                crate::i18n::tr("qr.style_kudus")
+                            } else {
+                                crate::i18n::tr("qr.style_madinah")
+                            });
+                            SetWindowTextW(s.btn_style, w_style.as_ptr());
+                            let w_mode = to_wide(if s.mushaf_mode {
+                                crate::i18n::tr("qr.mode_mushaf")
+                            } else {
+                                crate::i18n::tr("qr.mode_lines")
+                            });
+                            SetWindowTextW(s.btn_mode, w_mode.as_ptr());
+                            SendMessageW(s.combo_surah, CB_SETCURSEL, (bm.surah - 1) as usize, 0);
+                            ShowWindow(s.btn_trans, if s.mushaf_mode { SW_HIDE } else { SW_SHOW });
+                            ShowWindow(s.btn_style, if s.mushaf_mode { SW_SHOW } else { SW_HIDE });
+                            ShowWindow(s.btn_bookmark, if s.mushaf_mode { SW_SHOW } else { SW_HIDE });
+                            start_load_surah(hwnd, s, bm.surah);
+                        } else {
+                            ShowWindow(s.btn_trans, SW_HIDE);
+                            start_load_surah(hwnd, s, 1);
+                        }
                     }
                     0
                 }
@@ -1016,6 +1166,78 @@ mod win32_quran {
                                 InvalidateRect(hwnd, null(), 0);
                             } else {
                                 KillTimer(hwnd, ANIM_TIMER_ID);
+                            }
+                        }
+                    }
+                    0
+                }
+                WM_RBUTTONUP => {
+                    let state_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut QuranWinState;
+                    if !state_ptr.is_null() {
+                        let s = &mut *state_ptr;
+                        if s.mushaf_mode && !s.pages.is_empty() {
+                            let px = (lparam & 0xFFFF) as i16 as i32;
+                            let py = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+                            let hit = s
+                                .rendered_token_hits
+                                .borrow()
+                                .iter()
+                                .find(|(r, _, _)| px >= r.left && px <= r.right && py >= r.top && py <= r.bottom)
+                                .map(|&(_, pi, ay)| (pi, ay));
+
+                            let menu = CreatePopupMenu();
+                            if let Some((pi, ay)) = hit {
+                                let w_ay = to_wide(&format!("{} (QS {}:{ay})", crate::i18n::tr("qr.ctx_mark_ayah"), s.current_surah));
+                                AppendMenuW(menu, MF_STRING, 1, w_ay.as_ptr());
+                                let mp = s.pages.get(pi).map(|p| p.0).unwrap_or(1);
+                                let w_pg = to_wide(&format!("{} (Hal. {mp})", crate::i18n::tr("qr.ctx_mark_page")));
+                                AppendMenuW(menu, MF_STRING, 2, w_pg.as_ptr());
+                            } else {
+                                let mp = s.pages.get(s.current_page).map(|p| p.0).unwrap_or(1);
+                                let w_pg = to_wide(&format!("{} (Hal. {mp})", crate::i18n::tr("qr.ctx_mark_page")));
+                                AppendMenuW(menu, MF_STRING, 2, w_pg.as_ptr());
+                            }
+                            if s.pinned_bookmark.is_some() {
+                                let w_clr = to_wide(crate::i18n::tr("qr.ctx_clear"));
+                                AppendMenuW(menu, MF_STRING, 3, w_clr.as_ptr());
+                            }
+
+                            let mut pt = POINT { x: 0, y: 0 };
+                            GetCursorPos(&mut pt);
+                            let cmd = TrackPopupMenu(
+                                menu,
+                                TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD,
+                                pt.x,
+                                pt.y,
+                                0,
+                                hwnd,
+                                null(),
+                            );
+                            DestroyMenu(menu);
+
+                            match cmd {
+                                1 => {
+                                    if let Some((pi, ay)) = hit {
+                                        s.pinned_bookmark = Some((s.current_surah, pi, Some(ay)));
+                                        save_bookmark(s);
+                                        update_bookmark_btn_label(s);
+                                        InvalidateRect(hwnd, null(), 0);
+                                    }
+                                }
+                                2 => {
+                                    let pi = hit.map(|h| h.0).unwrap_or(s.current_page);
+                                    s.pinned_bookmark = Some((s.current_surah, pi, None));
+                                    save_bookmark(s);
+                                    update_bookmark_btn_label(s);
+                                    InvalidateRect(hwnd, null(), 0);
+                                }
+                                3 => {
+                                    s.pinned_bookmark = None;
+                                    save_bookmark(s);
+                                    update_bookmark_btn_label(s);
+                                    InvalidateRect(hwnd, null(), 0);
+                                }
+                                _ => {}
                             }
                         }
                     }
@@ -1263,36 +1485,60 @@ mod win32_quran {
                             s.mushaf_mode = !s.mushaf_mode;
                             s.anim_started = None;
                             let txt = to_wide(if s.mushaf_mode {
-                                "Mode: Mushaf"
+                                crate::i18n::tr("qr.mode_mushaf")
                             } else {
-                                "Mode: Per Baris"
+                                crate::i18n::tr("qr.mode_lines")
                             });
                             SetWindowTextW(s.btn_mode, txt.as_ptr());
                             EnableWindow(s.btn_trans, if s.mushaf_mode { 0 } else { 1 });
+                            ShowWindow(s.btn_trans, if s.mushaf_mode { SW_HIDE } else { SW_SHOW });
+                            ShowWindow(s.btn_style, if s.mushaf_mode { SW_SHOW } else { SW_HIDE });
+                            ShowWindow(s.btn_bookmark, if s.mushaf_mode { SW_SHOW } else { SW_HIDE });
                             update_scrollbar(hwnd, s);
+                            save_bookmark(s);
                             InvalidateRect(hwnd, null(), 0);
                         }
                         ID_BTN_SOUND => {
                             s.sound_on = !s.sound_on;
-                            let txt = to_wide(if s.sound_on { "Suara: ON" } else { "Suara: OFF" });
+                            let txt = to_wide(if s.sound_on {
+                                crate::i18n::tr("qr.sound_on")
+                            } else {
+                                crate::i18n::tr("qr.sound_off")
+                            });
                             SetWindowTextW(s.btn_sound, txt.as_ptr());
                         }
                         ID_BTN_TAJWID => {
                             s.tajwid_on = !s.tajwid_on;
-                            let txt = to_wide(if s.tajwid_on { "Tajwid: ON" } else { "Tajwid: OFF" });
+                            let txt = to_wide(if s.tajwid_on {
+                                crate::i18n::tr("qr.tajwid_on")
+                            } else {
+                                crate::i18n::tr("qr.tajwid_off")
+                            });
                             SetWindowTextW(s.btn_tajwid, txt.as_ptr());
                             InvalidateRect(hwnd, null(), 0);
                         }
                         ID_BTN_TAJWID_INFO => {
-                            let info = to_wide(
+                            let is_en = crate::i18n::current_lang() == crate::i18n::Lang::En;
+                            let info = to_wide(if is_en {
+                                "Tajwid Color Guide (NoorGates):\n\n\
+                                 • Red      : Madd (Wajib / Jaiz / Lazim)\n\
+                                 • Green    : Ghunnah (نّ / مّ) & Idgham Bighunnah\n\
+                                 • Orange   : Ikhfa (Nun Sukun / Tanwin + Ikhfa letter)\n\
+                                 • Blue     : Qalqalah (قْ طْ بْ جْ دْ)\n\
+                                 • Teal     : Iqlab (Nun Sukun / Tanwin + ب)"
+                            } else {
                                 "Panduan Warna Tajwid (NoorGates):\n\n\
                                  • Merah      : Mad (Mad Wajib / Jaiz / Lazim)\n\
                                  • Hijau       : Ghunnah (نّ / مّ) & Idgham Bighunnah\n\
                                  • Oranye    : Ikhfa (Nun Sukun / Tanwin + huruf Ikhfa)\n\
                                  • Biru         : Qalqalah (قْ طْ بْ جْ دْ)\n\
-                                 • Biru Teal  : Iqlab (Nun Sukun / Tanwin + ب)",
-                            );
-                            let title = to_wide("Informasi Warna Tajwid");
+                                 • Biru Teal  : Iqlab (Nun Sukun / Tanwin + ب)"
+                            });
+                            let title = to_wide(if is_en {
+                                "Tajwid Color Guide"
+                            } else {
+                                "Informasi Warna Tajwid"
+                            });
                             windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
                                 hwnd,
                                 info.as_ptr(),
@@ -1304,12 +1550,41 @@ mod win32_quran {
                         ID_BTN_TOGGLE_TRANS => {
                             s.show_translation = !s.show_translation;
                             let txt = to_wide(if s.show_translation {
-                                "Terjemahan: ON"
+                                crate::i18n::tr("qr.trans_on")
                             } else {
-                                "Terjemahan: OFF"
+                                crate::i18n::tr("qr.trans_off")
                             });
                             SetWindowTextW(s.btn_trans, txt.as_ptr());
                             InvalidateRect(hwnd, null(), 0);
+                        }
+                        ID_BTN_STYLE => {
+                            s.kudus_style = !s.kudus_style;
+                            let txt = to_wide(if s.kudus_style {
+                                crate::i18n::tr("qr.style_kudus")
+                            } else {
+                                crate::i18n::tr("qr.style_madinah")
+                            });
+                            SetWindowTextW(s.btn_style, txt.as_ptr());
+                            save_bookmark(s);
+                            InvalidateRect(hwnd, null(), 0);
+                        }
+                        ID_BTN_BOOKMARK => {
+                            if let Some((ps, pp, _)) = s.pinned_bookmark {
+                                if ps == s.current_surah {
+                                    s.current_page = pp.min(s.pages.len().saturating_sub(1));
+                                    InvalidateRect(hwnd, null(), 0);
+                                } else {
+                                    s.resume_page = Some(pp);
+                                    s.open_at_last_page = false;
+                                    SendMessageW(s.combo_surah, CB_SETCURSEL, (ps - 1) as usize, 0);
+                                    start_load_surah(hwnd, s, ps);
+                                }
+                            } else {
+                                s.pinned_bookmark = Some((s.current_surah, s.current_page, None));
+                                save_bookmark(s);
+                                update_bookmark_btn_label(s);
+                                InvalidateRect(hwnd, null(), 0);
+                            }
                         }
                         _ => {}
                     }
@@ -1327,7 +1602,9 @@ mod win32_quran {
                                 match res {
                                     Ok(data) => {
                                         s.pages = paginate_by_mushaf_page(&data.ayahs);
-                                        if s.open_at_last_page && !s.pages.is_empty() {
+                                        if let Some(rp) = s.resume_page.take() {
+                                            s.current_page = rp.min(s.pages.len().saturating_sub(1));
+                                        } else if s.open_at_last_page && !s.pages.is_empty() {
                                             let mut client: RECT = std::mem::zeroed();
                                             GetClientRect(hwnd, &mut client);
                                             let two = is_two_page_spread(client.right - client.left, client.bottom - client.top);
@@ -1385,6 +1662,7 @@ mod win32_quran {
                     KillTimer(hwnd, ANIM_TIMER_ID);
                     let state_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut QuranWinState;
                     if !state_ptr.is_null() {
+                        save_bookmark(&*state_ptr);
                         (*state_ptr).is_open.store(false, Ordering::SeqCst);
                         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                         drop(Box::from_raw(state_ptr));
@@ -1441,7 +1719,8 @@ mod win32_quran {
                 right: w - 14,
                 bottom: TOP_BAR_H,
             };
-            let mut badge_w = to_wide("Rasm Utsmani");
+            let is_en = crate::i18n::current_lang() == crate::i18n::Lang::En;
+            let mut badge_w = to_wide(if is_en { "Rasm Uthmani" } else { "Rasm Utsmani" });
             DrawTextW(mem_dc, badge_w.as_mut_ptr(), -1, &mut badge_r, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
             if state.loading {
@@ -1453,7 +1732,7 @@ mod win32_quran {
                     right: w - 20,
                     bottom: TOP_BAR_H + 120,
                 };
-                let mut lw = to_wide("Memuat Surah Rasm Utsmani...");
+                let mut lw = to_wide(if is_en { "Loading Surah..." } else { "Memuat Surah Rasm Utsmani..." });
                 DrawTextW(mem_dc, lw.as_mut_ptr(), -1, &mut lr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 state.total_content_h = 200;
             } else if let Some(err) = &state.error_msg {
@@ -1815,8 +2094,9 @@ mod win32_quran {
         }
     }
 
-    fn build_mushaf_tokens(ayahs: &[Ayah]) -> Vec<String> {
+    fn build_mushaf_tokens_with_ayahs(ayahs: &[Ayah]) -> (Vec<String>, Vec<u16>) {
         let mut tokens: Vec<String> = Vec::new();
+        let mut token_ayahs: Vec<u16> = Vec::new();
         for ayah in ayahs {
             let raw_words: Vec<&str> = ayah.arabic_uthmani.split_whitespace().collect();
             let mut merged: Vec<String> = Vec::new();
@@ -1835,13 +2115,16 @@ mod win32_quran {
             if let Some((last, rest)) = merged.split_last() {
                 for w in rest {
                     tokens.push(w.clone());
+                    token_ayahs.push(ayah.number_in_surah);
                 }
                 tokens.push(format!("{last}\u{00A0}{marker}"));
+                token_ayahs.push(ayah.number_in_surah);
             } else {
                 tokens.push(marker);
+                token_ayahs.push(ayah.number_in_surah);
             }
         }
-        tokens
+        (tokens, token_ayahs)
     }
 
     unsafe fn wrap_tokens_balanced(
@@ -1915,6 +2198,67 @@ mod win32_quran {
         }
     }
 
+    fn kudus_gharib_notes(surah_num: u16, ayahs_slice: &[Ayah]) -> Vec<&'static str> {
+        let mut notes = Vec::new();
+        for a in ayahs_slice {
+            let note = match (surah_num, a.number_in_surah) {
+                (18, 1) | (18, 2) => Some("Saktah (عِوَجَا ۜ قَيِّمًا): berhenti sejenak tanpa bernapas."),
+                (36, 52) => Some("Saktah (مَرْقَدِنَا ۜ هَٰذَا): berhenti sejenak tanpa bernapas."),
+                (75, 27) => Some("Saktah (مَنْ ۜ رَاقٍ): berhenti sejenak tanpa bernapas."),
+                (83, 14) => Some("Saktah (بَلْ ۜ رَانَ): berhenti sejenak tanpa bernapas."),
+                (11, 41) => Some("Imalah (مَجْرٖىهَا): dibaca miring 'majreha'."),
+                (12, 11) => Some("Isymam (لَا تَأْمَ۬نَّا): bibir dimonyongkan sejenak tanpa suara."),
+                (41, 44) => Some("Tashil (ءَا۬عْجَمِيٌّ): hamzah kedua dibaca ringan."),
+                (49, 11) => Some("Naql (بِئْسَ الِاسْمُ): dibaca 'bi'salismu'."),
+                (2, 245) => Some("Shad dibaca Sin (وَيَبْصُۜطُ): dibaca 'wayabsuthu'."),
+                (7, 69) => Some("Shad dibaca Sin (بَصْۜطَةً): dibaca 'basthatan'."),
+                (52, 37) => Some("Boleh Shad atau Sin (ٱلْمُصَيْطِرُونَ)."),
+                (88, 22) => Some("Tetap dibaca Shad (بِمُصَيْطِرٍ)."),
+                (11, 68) | (25, 38) | (29, 38) | (53, 51) => Some("Shifr Mustadir (ثَمُودَا۠): alif tidak dibaca panjang."),
+                (18, 38) => Some("Shifr Mustadir (لَٰكِنَّا۠): washal dibaca pendek ('lakinnahuw')."),
+                (76, 4) => Some("Shifr (سَلَاسِلَا۠): washal dibaca pendek, waqaf boleh panjang/pendek."),
+                (76, 15) | (76, 16) => Some("Shifr (قَوَارِيرَا۠): akhir ayat 15 panjang saat waqaf; ayat 16 pendek."),
+                _ => None,
+            };
+            if let Some(n) = note
+                && !notes.contains(&n)
+            {
+                notes.push(n);
+            }
+        }
+        notes
+    }
+
+    fn has_waqaf_mark(tok: &str) -> bool {
+        tok.chars().any(|c| matches!(c, '\u{06D6}'..='\u{06DC}' | '\u{06DE}'))
+    }
+
+    fn kudus_next_catchword(
+        page_idx: usize,
+        pages: &[(u16, usize, usize)],
+        data: &SurahData,
+        state: &QuranWinState,
+    ) -> Option<String> {
+        let first_word = |text: &str| -> Option<String> {
+            text.split_whitespace()
+                .find(|w| !w.chars().all(|c| matches!(c, '\u{06DE}' | '\u{06E9}')))
+                .map(|s| s.to_string())
+        };
+        if let Some(&(_, next_start, _)) = pages.get(page_idx + 1)
+            && let Some(a) = data.ayahs.get(next_start)
+        {
+            return first_word(&a.arabic_uthmani);
+        }
+        if let Some((ns, nd, np)) = &state.next_surah_cache
+            && *ns == data.number + 1
+            && let Some(&(_, next_start, _)) = np.first()
+            && let Some(a) = nd.ayahs.get(next_start)
+        {
+            return first_word(&a.arabic_uthmani);
+        }
+        None
+    }
+
     unsafe fn paint_single_mushaf_sheet(
         dc: *mut core::ffi::c_void,
         fx1: i32,
@@ -1931,8 +2275,27 @@ mod win32_quran {
         font_small: *mut core::ffi::c_void,
     ) {
         unsafe {
-            let paper_brush = CreateSolidBrush(rgb(255, 252, 244));
-            let em_pen = CreatePen(PS_SOLID as i32, 3, rgb(20, 138, 101));
+            let (paper_col, outer_col, inner_col, banner_bg, banner_bd, title_col) = if state.kudus_style {
+                (
+                    rgb(252, 245, 224),
+                    rgb(92, 64, 34),
+                    rgb(184, 142, 62),
+                    rgb(244, 230, 196),
+                    rgb(196, 162, 92),
+                    rgb(92, 56, 22),
+                )
+            } else {
+                (
+                    rgb(255, 252, 244),
+                    rgb(20, 138, 101),
+                    rgb(212, 175, 85),
+                    rgb(232, 245, 239),
+                    rgb(180, 220, 202),
+                    rgb(16, 102, 74),
+                )
+            };
+            let paper_brush = CreateSolidBrush(paper_col);
+            let em_pen = CreatePen(PS_SOLID as i32, 3, outer_col);
             let ob = SelectObject(dc, paper_brush);
             let op = SelectObject(dc, em_pen);
             RoundRect(dc, fx1, fy1, fx2, fy2, 14, 14);
@@ -1941,7 +2304,7 @@ mod win32_quran {
             DeleteObject(em_pen);
             DeleteObject(paper_brush);
 
-            let gold_pen = CreatePen(PS_SOLID as i32, 1, rgb(212, 175, 85));
+            let gold_pen = CreatePen(PS_SOLID as i32, 1, inner_col);
             let null_brush = windows_sys::Win32::Graphics::Gdi::GetStockObject(
                 windows_sys::Win32::Graphics::Gdi::NULL_BRUSH as i32,
             );
@@ -1955,8 +2318,8 @@ mod win32_quran {
             let mut cur_y = fy1 + 16;
 
             if page_idx == 0 {
-                let banner_brush = CreateSolidBrush(rgb(232, 245, 239));
-                let banner_pen = CreatePen(PS_SOLID as i32, 1, rgb(180, 220, 202));
+                let banner_brush = CreateSolidBrush(banner_bg);
+                let banner_pen = CreatePen(PS_SOLID as i32, 1, banner_bd);
                 let ob3 = SelectObject(dc, banner_brush);
                 let op3 = SelectObject(dc, banner_pen);
                 RoundRect(dc, fx1 + 16, cur_y, fx2 - 16, cur_y + 32, 10, 10);
@@ -1966,7 +2329,7 @@ mod win32_quran {
                 DeleteObject(banner_brush);
 
                 SelectObject(dc, font_title);
-                SetTextColor(dc, rgb(16, 102, 74));
+                SetTextColor(dc, title_col);
                 let mut sr = RECT {
                     left: fx1 + 18,
                     top: cur_y,
@@ -1995,6 +2358,11 @@ mod win32_quran {
             if let Some(&(mushaf_page, start, end)) = pages.get(page_idx) {
                 let is_ornate_page = mushaf_page == 1 || mushaf_page == 2;
                 let ayahs_slice = &data.ayahs[start..end];
+                let gharib_notes = if state.kudus_style {
+                    kudus_gharib_notes(data.number, ayahs_slice)
+                } else {
+                    Vec::new()
+                };
 
                 if is_ornate_page {
                     let mut flowing = String::new();
@@ -2075,11 +2443,17 @@ mod win32_quran {
                         DeleteObject(chosen_font);
                     }
                 } else {
-                    let tokens = build_mushaf_tokens(ayahs_slice);
+                    let (tokens, token_ayahs) = build_mushaf_tokens_with_ayahs(ayahs_slice);
                     let bx1 = fx1 + 24;
                     let by1 = cur_y + 4;
                     let bx2 = fx2 - 24;
-                    let by2 = fy2 - 30;
+                    let by2 = if state.kudus_style && !gharib_notes.is_empty() {
+                        fy2 - 58
+                    } else if state.kudus_style {
+                        fy2 - 34
+                    } else {
+                        fy2 - 30
+                    };
                     let avail_w = (bx2 - bx1).max(100);
                     let avail_h = (by2 - by1).max(80);
                     let face_ar = to_wide("Traditional Arabic");
@@ -2128,6 +2502,16 @@ mod win32_quran {
                         .flat_map(|(lt, _, _)| lt.iter().cloned())
                         .collect();
                     let mut flat_idx = 0usize;
+                    let bookmarked_ayah = state.pinned_bookmark.and_then(|(ps, pp, pa)| {
+                        if ps == data.number && pp == page_idx {
+                            pa
+                        } else {
+                            None
+                        }
+                    });
+                    let hl_brush = CreateSolidBrush(rgb(255, 228, 170));
+                    let is_primary_sheet = data.number == state.current_surah
+                        && (page_idx == state.current_page || page_idx == state.current_page + 1);
 
                     for (li, (line_tokens, widths, sum_w)) in chosen_lines.iter().enumerate() {
                         let y = start_y + (li as i32) * step_y;
@@ -2136,46 +2520,83 @@ mod win32_quran {
                             && avail_w > *sum_w
                             && (!is_last || (line_tokens.len() >= 3 && (*sum_w) * 100 >= avail_w * 45));
 
+                        // Precompute x positions for this line so we can draw one continuous highlight block per ayah
+                        let mut line_x = Vec::with_capacity(line_tokens.len());
                         if should_justify {
                             let gap = (avail_w - *sum_w) as f32 / (line_tokens.len() - 1) as f32;
                             let mut cur_x = bx2 as f32;
-                            for (ti, tok) in line_tokens.iter().enumerate() {
-                                let next_tok = all_tokens_flat.get(flat_idx + 1).map(|s| s.as_str());
-                                let color = if state.tajwid_on {
-                                    tajwid_color_for_token(tok, next_tok)
-                                } else {
-                                    rgb(26, 32, 30)
-                                };
-                                SetTextColor(dc, color);
+                            for (ti, _) in line_tokens.iter().enumerate() {
                                 let x_pos = if ti + 1 == line_tokens.len() {
                                     bx1 + widths[ti]
                                 } else {
                                     cur_x.round() as i32
                                 };
-                                let w_tok = to_wide(tok);
-                                let len = w_tok.len().saturating_sub(1) as u32;
-                                ExtTextOutW(dc, x_pos, y, ETO_RTLREADING, null(), w_tok.as_ptr(), len, null());
+                                line_x.push(x_pos);
                                 cur_x -= (widths[ti] as f32) + gap;
-                                flat_idx += 1;
                             }
                         } else {
                             let mut cur_x = bx2;
-                            for (ti, tok) in line_tokens.iter().enumerate() {
-                                let next_tok = all_tokens_flat.get(flat_idx + 1).map(|s| s.as_str());
-                                let color = if state.tajwid_on {
-                                    tajwid_color_for_token(tok, next_tok)
-                                } else {
-                                    rgb(26, 32, 30)
-                                };
-                                SetTextColor(dc, color);
-                                let w_tok = to_wide(tok);
-                                let len = w_tok.len().saturating_sub(1) as u32;
-                                ExtTextOutW(dc, cur_x, y, ETO_RTLREADING, null(), w_tok.as_ptr(), len, null());
+                            for (ti, _) in line_tokens.iter().enumerate() {
+                                line_x.push(cur_x);
                                 cur_x -= widths[ti] + space_w;
-                                flat_idx += 1;
                             }
                         }
+
+                        if bookmarked_ayah.is_some() {
+                            let mut bm_min_x = i32::MAX;
+                            let mut bm_max_x = i32::MIN;
+                            for (ti, &x_pos) in line_x.iter().enumerate() {
+                                let tok_ayah = token_ayahs.get(flat_idx + ti).copied().unwrap_or(1);
+                                if bookmarked_ayah == Some(tok_ayah) {
+                                    bm_min_x = bm_min_x.min(x_pos - widths[ti]);
+                                    bm_max_x = bm_max_x.max(x_pos);
+                                }
+                            }
+                            if bm_min_x < bm_max_x {
+                                let hlr = RECT {
+                                    left: bm_min_x - 3,
+                                    top: y + 2,
+                                    right: bm_max_x + 3,
+                                    bottom: y + chosen_line_h - 2,
+                                };
+                                FillRect(dc, &hlr, hl_brush);
+                            }
+                        }
+
+                        for (ti, tok) in line_tokens.iter().enumerate() {
+                            let x_pos = line_x[ti];
+                            let tok_ayah = token_ayahs.get(flat_idx).copied().unwrap_or(1);
+                            if is_primary_sheet {
+                                state.rendered_token_hits.borrow_mut().push((
+                                    RECT {
+                                        left: x_pos - widths[ti] - 4,
+                                        top: y,
+                                        right: x_pos + 4,
+                                        bottom: y + chosen_line_h,
+                                    },
+                                    page_idx,
+                                    tok_ayah,
+                                ));
+                            }
+                            let is_bm_tok = bookmarked_ayah == Some(tok_ayah);
+                            let next_tok = all_tokens_flat.get(flat_idx + 1).map(|s| s.as_str());
+                            let color = if is_bm_tok && tok.ends_with('\u{FD3E}') {
+                                rgb(185, 36, 48)
+                            } else if state.kudus_style && has_waqaf_mark(tok) {
+                                rgb(168, 36, 46)
+                            } else if state.tajwid_on {
+                                tajwid_color_for_token(tok, next_tok)
+                            } else {
+                                rgb(26, 32, 30)
+                            };
+                            SetTextColor(dc, color);
+                            let w_tok = to_wide(tok);
+                            let len = w_tok.len().saturating_sub(1) as u32;
+                            ExtTextOutW(dc, x_pos, y, ETO_RTLREADING, null(), w_tok.as_ptr(), len, null());
+                            flat_idx += 1;
+                        }
                     }
+                    DeleteObject(hl_brush);
 
                     let _ = SetTextJustification;
                     SetTextAlign(dc, prev_align);
@@ -2185,9 +2606,34 @@ mod win32_quran {
                     }
                 }
 
+                // Kudus Gharib reading note box above footer
+                if state.kudus_style && !gharib_notes.is_empty() {
+                    let note_text = gharib_notes.join(" | ");
+                    let gb = CreateSolidBrush(rgb(244, 232, 200));
+                    let gp = CreatePen(PS_SOLID as i32, 1, rgb(184, 142, 62));
+                    let ogb = SelectObject(dc, gb);
+                    let ogp = SelectObject(dc, gp);
+                    RoundRect(dc, fx1 + 16, fy2 - 54, fx2 - 16, fy2 - 30, 8, 8);
+                    SelectObject(dc, ogp);
+                    SelectObject(dc, ogb);
+                    DeleteObject(gp);
+                    DeleteObject(gb);
+
+                    SelectObject(dc, font_small);
+                    SetTextColor(dc, rgb(92, 52, 18));
+                    let mut nr = RECT {
+                        left: fx1 + 22,
+                        top: fy2 - 54,
+                        right: fx2 - 22,
+                        bottom: fy2 - 30,
+                    };
+                    let mut nw = to_wide(&note_text);
+                    DrawTextW(dc, nw.as_mut_ptr(), -1, &mut nr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                }
+
                 // Official Mushaf page number footer inside sheet
                 SelectObject(dc, font_small);
-                SetTextColor(dc, rgb(120, 134, 128));
+                SetTextColor(dc, if state.kudus_style { rgb(110, 76, 38) } else { rgb(120, 134, 128) });
                 let mut pnum_r = RECT {
                     left: fx1 + 12,
                     top: fy2 - 26,
@@ -2196,6 +2642,59 @@ mod win32_quran {
                 };
                 let mut pnum_w = to_wide(&to_arabic_numerals(mushaf_page));
                 DrawTextW(dc, pnum_w.as_mut_ptr(), -1, &mut pnum_r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+                // Kudus catchword (kata pengait) at bottom-left
+                if state.kudus_style
+                    && let Some(catch) = kudus_next_catchword(page_idx, pages, data, state)
+                {
+                    SetTextColor(dc, rgb(120, 74, 30));
+                    let mut cr = RECT {
+                        left: fx1 + 16,
+                        top: fy2 - 26,
+                        right: fx1 + 140,
+                        bottom: fy2 - 8,
+                    };
+                    let mut cw = to_wide(&format!("← {catch}"));
+                    DrawTextW(dc, cw.as_mut_ptr(), -1, &mut cr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                }
+
+                // Pinned reading bookmark ribbon at top-right of the bookmarked page
+                if let Some((ps, pp, pa)) = state.pinned_bookmark
+                    && ps == data.number
+                    && pp == page_idx
+                {
+                    let rx = fx2 - 34;
+                    let ry = fy1 + 2;
+                    let rib_pts = [
+                        POINT { x: rx, y: ry },
+                        POINT { x: rx + 18, y: ry },
+                        POINT { x: rx + 18, y: ry + 34 },
+                        POINT { x: rx + 9, y: ry + 24 },
+                        POINT { x: rx, y: ry + 34 },
+                    ];
+                    let rb = CreateSolidBrush(rgb(185, 36, 48));
+                    let rp = CreatePen(PS_SOLID as i32, 1, rgb(212, 175, 85));
+                    let orb = SelectObject(dc, rb);
+                    let orp = SelectObject(dc, rp);
+                    Polygon(dc, rib_pts.as_ptr(), 5);
+                    SelectObject(dc, orp);
+                    SelectObject(dc, orb);
+                    DeleteObject(rp);
+                    DeleteObject(rb);
+
+                    if let Some(ay) = pa {
+                        SelectObject(dc, font_small);
+                        SetTextColor(dc, rgb(185, 36, 48));
+                        let mut br = RECT {
+                            left: fx2 - 96,
+                            top: fy1 + 8,
+                            right: fx2 - 38,
+                            bottom: fy1 + 26,
+                        };
+                        let mut bw = to_wide(&format!("Ay.{ay}"));
+                        DrawTextW(dc, bw.as_mut_ptr(), -1, &mut br, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                    }
+                }
             }
         }
     }
@@ -2457,6 +2956,7 @@ mod win32_quran {
         font_small: *mut core::ffi::c_void,
     ) {
         unsafe {
+            state.rendered_token_hits.borrow_mut().clear();
             let (anim_t, flip_dir) = if state.dragging_dir != 0 {
                 (state.drag_progress, state.dragging_dir)
             } else if let Some(started) = state.anim_started {
@@ -2769,21 +3269,25 @@ mod win32_quran {
                 right: w / 2 - 90,
                 bottom: h - 12,
             };
-            let mut next_w = to_wide("< Halaman Berikutnya");
+            let mut next_w = to_wide(crate::i18n::tr("qr.next_page"));
             DrawTextW(dc, next_w.as_mut_ptr(), -1, &mut next_r, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
             SetTextColor(dc, rgb(55, 72, 66));
+            let is_en = crate::i18n::current_lang() == crate::i18n::Lang::En;
             let page_label = if let Some(&(mp1, s_idx, _)) = state.pages.get(state.current_page) {
                 let juz = data.ayahs.get(s_idx).map(|a| a.juz).unwrap_or(1).max(1);
+                let page_word = if is_en { "Page" } else { "Mushaf Hal." };
                 if two_page {
                     if let Some(&(mp2, _, _)) = state.pages.get(state.current_page + 1) {
-                        format!("Juz {juz}  |  Mushaf Hal. {mp1}-{mp2} / 604")
+                        format!("Juz {juz}  |  {page_word} {mp1}-{mp2} / 604")
                     } else {
-                        format!("Juz {juz}  |  Mushaf Hal. {mp1} / 604")
+                        format!("Juz {juz}  |  {page_word} {mp1} / 604")
                     }
                 } else {
-                    format!("Juz {juz}  |  Mushaf Hal. {mp1} / 604")
+                    format!("Juz {juz}  |  {page_word} {mp1} / 604")
                 }
+            } else if is_en {
+                format!("Page {} / {total_pages}", state.current_page + 1)
             } else {
                 format!("Halaman {} / {total_pages}", state.current_page + 1)
             };
@@ -2804,7 +3308,7 @@ mod win32_quran {
                 right: w - 34,
                 bottom: h - 12,
             };
-            let mut prev_w = to_wide("Halaman Sebelumnya >");
+            let mut prev_w = to_wide(crate::i18n::tr("qr.prev_page"));
             DrawTextW(dc, prev_w.as_mut_ptr(), -1, &mut prev_r, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         }
     }

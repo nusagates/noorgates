@@ -1,6 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod gui;
+mod i18n;
 mod imsakiyah;
 mod overlay;
 mod pomodoro_pill;
@@ -27,6 +28,8 @@ enum Mode {
 }
 
 fn main() {
+    i18n::init_from_disk();
+    imsakiyah::init_config_from_disk();
     let args: Vec<String> = env::args().skip(1).collect();
     match parse_args(&args) {
         Ok(Mode::Help) => print_help(),
@@ -154,9 +157,12 @@ fn prompt(message: &str) -> String {
 
 pub(crate) fn parse_target_time(input: &str) -> Result<NaiveTime, String> {
     let trimmed = input.trim();
+    let upper = trimmed.to_ascii_uppercase();
     NaiveTime::parse_from_str(trimmed, "%H:%M:%S")
         .or_else(|_| NaiveTime::parse_from_str(trimmed, "%H:%M"))
-        .map_err(|_| format!("Format jam tidak valid: '{trimmed}'. Gunakan HH:MM atau HH:MM:SS."))
+        .or_else(|_| NaiveTime::parse_from_str(&upper, "%I:%M:%S %p"))
+        .or_else(|_| NaiveTime::parse_from_str(&upper, "%I:%M %p"))
+        .map_err(|_| format!("Invalid time format: '{trimmed}'. Use HH:MM or HH:MM AM/PM."))
 }
 
 pub(crate) fn next_alarm_datetime(now: DateTime<Local>, target_time: NaiveTime) -> Result<DateTime<Local>, String> {

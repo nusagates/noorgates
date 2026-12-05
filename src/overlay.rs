@@ -1157,9 +1157,9 @@ mod win32 {
             let mut title_text = to_wide(&format!(
                 "{}  {now_str}",
                 match state.theme {
-                    OverlayTheme::Alarm => "DING DONG!",
-                    OverlayTheme::PomodoroBreak => "WAKTUNYA ISTIRAHAT!",
-                    OverlayTheme::Prayer => "WAKTUNYA SHOLAT!",
+                    OverlayTheme::Alarm => crate::i18n::tr("ov.alarm"),
+                    OverlayTheme::PomodoroBreak => crate::i18n::tr("ov.break"),
+                    OverlayTheme::Prayer => crate::i18n::tr("ov.prayer"),
                 }
             ));
             DrawTextW(
@@ -1218,7 +1218,7 @@ mod win32 {
                         bottom: pill_y + pill_h,
                     };
                     let mut hint_text =
-                        to_wide("Klik di mana saja atau tekan ENTER / ESC untuk mematikan");
+                        to_wide(crate::i18n::tr("ov.free_hint"));
                     DrawTextW(
                         mem_dc,
                         hint_text.as_mut_ptr(),
@@ -1260,9 +1260,9 @@ mod win32 {
                         bottom: pill_y + pill_h,
                     };
                     let msg = if rem == 0 {
-                        "Waktu kunci selesai! Klik atau tekan ENTER / ESC untuk menutup".to_string()
+                        crate::i18n::tr("ov.unlocked_hint").to_string()
                     } else {
-                        format!("Terkunci selama {rem} detik lagi... (tidak dapat ditutup)")
+                        crate::i18n::tr("ov.locked_fmt").replace("{n}", &rem.to_string())
                     };
                     let mut hint_text = to_wide(&msg);
                     DrawTextW(
@@ -1308,7 +1308,7 @@ mod win32 {
                             right: card_x + card_w - 12,
                             bottom: card_y + card_h,
                         };
-                        let mut wt = to_wide("Jawaban salah! Coba lagi");
+                        let mut wt = to_wide(crate::i18n::tr("ov.wrong_math"));
                         DrawTextW(mem_dc, wt.as_mut_ptr(), -1, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
                     } else {
                         match &state.math_visual {
@@ -1607,21 +1607,21 @@ mod win32 {
                     SelectObject(mem_dc, hint_font);
                     SetTextColor(mem_dc, rgb(255, 232, 130));
                     let typed = if state.math_input.is_empty() {
-                        "ketik angka..."
+                        crate::i18n::tr("ov.type_num")
                     } else {
                         state.math_input.as_str()
                     };
                     let mut ar = RECT { left: ans_x + 8, top: ans_y, right: ans_x + ans_w - 8, bottom: ans_y + ans_h };
-                    let mut aw = to_wide(&format!("Jawaban: {typed}"));
+                    let mut aw = to_wide(&format!("{} {typed}", crate::i18n::tr("ov.answer_prefix")));
                     DrawTextW(mem_dc, aw.as_mut_ptr(), -1, &mut ar, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
                     SelectObject(mem_dc, hint_font);
                     for kr in &state.keypad_rects {
                         let (bg_c, fg_c, txt) = match kr.kind {
                             KeyKind::Digit(d) => (rgb(55, 48, 84), rgb(248, 250, 255), d.to_string()),
-                            KeyKind::Backspace => (rgb(120, 58, 78), rgb(255, 235, 240), "Hps".to_string()),
-                            KeyKind::Submit => (rgb(34, 168, 114), rgb(255, 255, 255), "OK".to_string()),
-                            KeyKind::Shuffle => (rgb(52, 92, 146), rgb(235, 245, 255), "Ganti Soal".to_string()),
+                            KeyKind::Backspace => (rgb(120, 58, 78), rgb(255, 235, 240), crate::i18n::tr("ov.del_key").to_string()),
+                            KeyKind::Submit => (rgb(34, 168, 114), rgb(255, 255, 255), crate::i18n::tr("ov.ok_key").to_string()),
+                            KeyKind::Shuffle => (rgb(52, 92, 146), rgb(235, 245, 255), crate::i18n::tr("ov.shuffle").to_string()),
                         };
                         let kb = CreateSolidBrush(bg_c);
                         let kp = CreatePen(PS_SOLID as i32, 1, rgb(130, 120, 165));

@@ -32,12 +32,12 @@ impl SoundPreset {
 
     pub fn label(self) -> &'static str {
         match self {
-            SoundPreset::MelodiLucu => "Melodi Lucu (Chime)",
-            SoundPreset::Klasik => "Klasik (Beep-Beep)",
-            SoundPreset::Lembut => "Lembut (Soft Bell)",
-            SoundPreset::Cepat => "Cepat (Urgent)",
-            SoundPreset::Retro8Bit => "8-Bit Retro",
-            SoundPreset::Hening => "Tanpa Suara (Hening)",
+            SoundPreset::MelodiLucu => crate::i18n::tr("snd.chime"),
+            SoundPreset::Klasik => crate::i18n::tr("snd.classic"),
+            SoundPreset::Lembut => crate::i18n::tr("snd.soft"),
+            SoundPreset::Cepat => crate::i18n::tr("snd.ding"),
+            SoundPreset::Retro8Bit => crate::i18n::tr("snd.mech"),
+            SoundPreset::Hening => crate::i18n::tr("snd.silent"),
         }
     }
 
@@ -61,38 +61,40 @@ impl SoundPreset {
     }
 }
 
-fn notes_for_preset(preset: SoundPreset) -> &'static [(u32, u32, u64)] {
+const SOUND_CHIME_MELODY: &[u8] = include_bytes!("../assets/sounds/chime_melody.mp3");
+const SOUND_CLASSIC_ALARM: &[u8] = include_bytes!("../assets/sounds/classic_alarm.mp3");
+const SOUND_SOFT_BELL: &[u8] = include_bytes!("../assets/sounds/soft_bell.mp3");
+const SOUND_GENTLE_DING: &[u8] = include_bytes!("../assets/sounds/gentle_ding.mp3");
+const SOUND_MECHANICAL_BELL: &[u8] = include_bytes!("../assets/sounds/mechanical_bell.mp3");
+
+fn preset_asset(preset: SoundPreset) -> Option<(&'static str, &'static [u8])> {
     match preset {
-        SoundPreset::MelodiLucu => &[
-            (523, 120, 30),  // C5
-            (659, 120, 30),  // E5
-            (784, 120, 30),  // G5
-            (1046, 220, 80), // C6
-        ],
-        SoundPreset::Klasik => &[
-            (880, 180, 90),
-            (880, 180, 120),
-        ],
-        SoundPreset::Lembut => &[
-            (523, 240, 100),
-            (659, 280, 160),
-        ],
-        SoundPreset::Cepat => &[
-            (1046, 90, 40),
-            (880, 90, 40),
-            (1046, 90, 40),
-            (880, 90, 40),
-        ],
-        SoundPreset::Retro8Bit => &[
-            (659, 90, 25),
-            (784, 90, 25),
-            (1318, 100, 25),
-            (1046, 90, 25),
-            (1175, 90, 25),
-            (1568, 160, 80),
-        ],
-        SoundPreset::Hening => &[],
+        SoundPreset::MelodiLucu => Some(("chime_melody.mp3", SOUND_CHIME_MELODY)),
+        SoundPreset::Klasik => Some(("classic_alarm.mp3", SOUND_CLASSIC_ALARM)),
+        SoundPreset::Lembut => Some(("soft_bell.mp3", SOUND_SOFT_BELL)),
+        SoundPreset::Cepat => Some(("gentle_ding.mp3", SOUND_GENTLE_DING)),
+        SoundPreset::Retro8Bit => Some(("mechanical_bell.mp3", SOUND_MECHANICAL_BELL)),
+        SoundPreset::Hening => None,
     }
+}
+
+fn ensure_preset_file(preset: SoundPreset) -> Option<PathBuf> {
+    let (filename, bytes) = preset_asset(preset)?;
+    let dir = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("NoorGates")
+        .join("sounds");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join(filename);
+    let needs_write = match std::fs::metadata(&path) {
+        Ok(meta) => meta.len() != bytes.len() as u64,
+        Err(_) => true,
+    };
+    if needs_write && std::fs::write(&path, bytes).is_err() {
+        return None;
+    }
+    Some(path)
 }
 
 pub fn play_loop_with_repeat(
@@ -102,22 +104,11 @@ pub fn play_loop_with_repeat(
 ) {
     match selection {
         SoundSelection::Preset(preset) => {
-            let mut played = 0u32;
-            while !stop.load(Ordering::SeqCst) {
-                if max_repeats > 0 && played >= max_repeats {
-                    break;
-                }
-                play_preset_once(*preset, Some(stop));
-                played += 1;
-                if max_repeats > 0 && played >= max_repeats {
-                    break;
-                }
-                for _ in 0..4 {
-                    if stop.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(100));
-                }
+            if *preset == SoundPreset::Hening {
+                return;
+            }
+            if let Some(path) = ensure_preset_file(*preset) {
+                let _ = play_custom_file_loop_with_repeat(&path, stop, max_repeats);
             }
         }
         SoundSelection::CustomFile(path) => {
@@ -134,40 +125,19 @@ pub fn play_preview(selection: &SoundSelection, stop: &Arc<AtomicBool>) {
     match selection {
         SoundSelection::Preset(preset) => play_preset_once(*preset, Some(stop)),
         SoundSelection::CustomFile(path) => {
-            play_custom_file_preview(path, stop, Duration::from_secs(5));
+            play_custom_file_preview(path, stop, Duration::from_secs(6));
         }
     }
 }
 
 pub fn play_preset_once(preset: SoundPreset, stop: Option<&Arc<AtomicBool>>) {
-    let notes = notes_for_preset(preset);
-    if notes.is_empty() {
+    if preset == SoundPreset::Hening {
         return;
     }
-
-    for &(freq, dur, pause) in notes {
-        if let Some(flag) = stop
-            && flag.load(Ordering::SeqCst)
-        {
-            break;
-        }
-        beep_tone(freq, dur);
-        if pause > 0 {
-            thread::sleep(Duration::from_millis(pause));
-        }
-    }
-}
-
-fn beep_tone(freq: u32, dur_ms: u32) {
-    #[cfg(target_os = "windows")]
-    unsafe {
-        windows_sys::Win32::System::Diagnostics::Debug::Beep(freq, dur_ms);
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (freq, dur_ms);
-        print!("\x07");
+    if let Some(path) = ensure_preset_file(preset) {
+        let local_stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.unwrap_or(&local_stop);
+        play_custom_file_preview(&path, flag, Duration::from_secs(6));
     }
 }
 

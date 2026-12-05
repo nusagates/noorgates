@@ -8,7 +8,7 @@
   <Identity
     Name="41480IndomediaNetwork.NoorGates"
     Publisher="CN=D94962CA-93E2-40DB-BFE5-5CD0F97989E8"
-    Version="1.0.0.0"
+    Version="1.1.0.0"
     ProcessorArchitecture="x64" />
 
   <Properties>
@@ -22,8 +22,8 @@
   </Dependencies>
 
   <Resources>
-    <Resource Language="id-ID" />
     <Resource Language="en-US" />
+    <Resource Language="id-ID" />
   </Resources>
 
   <Applications>
@@ -33,7 +33,7 @@
       EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="NoorGates"
-        Description="Jadwal Shalat, Imsakiyah, Alarm, dan Widget Desktop"
+        Description="Global Prayer Times, Al-Qur'an Mushaf, Pomodoro Timer, and Smart Alarm"
         BackgroundColor="#148A65"
         Square150x150Logo="assets\Square150x150Logo.png"
         Square44x44Logo="assets\Square44x44Logo.png">

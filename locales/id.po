@@ -1,0 +1,432 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: NoorGates 1.0\n"
+"Language: id\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "app.title"
+msgstr "NoorGates — Jadwal Shalat & Alarm"
+
+msgid "ui.now"
+msgstr "Sekarang"
+
+msgid "ui.settings"
+msgstr "Pengaturan"
+
+msgid "ui.quran"
+msgstr "Al-Qur'an"
+
+msgid "ui.widget"
+msgstr "Widget"
+
+msgid "ui.sound_card"
+msgstr "Suara Alarm"
+
+msgid "ui.browse"
+msgstr "Pilih File"
+
+msgid "ui.test_sound"
+msgstr "Tes Suara"
+
+msgid "ui.stop_sound"
+msgstr "Stop Tes"
+
+msgid "ui.custom_none"
+msgstr "File custom: (belum dipilih)"
+
+msgid "ui.add_card"
+msgstr "Tambah Alarm & Timer"
+
+msgid "ui.add_btn"
+msgstr "+ Tambah ke Daftar"
+
+msgid "ui.active_list"
+msgstr "Daftar Alarm Aktif"
+
+msgid "ui.delete"
+msgstr "Hapus"
+
+msgid "ui.clear"
+msgstr "Kosongkan"
+
+msgid "ui.default_msg"
+msgstr "Waktunya istirahat!"
+
+msgid "ui.hint_prayer"
+msgstr "Klik baris jadwal sholat untuk ON/OFF atau + Tambah alarm."
+
+msgid "ui.pomodoro_stop"
+msgstr "Stop Pomodoro"
+
+msgid "ui.schedule_title"
+msgstr "Jadwal Shalat"
+
+msgid "tray.show"
+msgstr "Buka Jendela Utama"
+
+msgid "tray.widget_open"
+msgstr "Buka Widget"
+
+msgid "tray.widget_close"
+msgstr "Tutup Widget"
+
+msgid "tray.pill_hide"
+msgstr "Sembunyikan Pill Pomodoro"
+
+msgid "tray.pill_show"
+msgstr "Tampilkan Pill Pomodoro"
+
+msgid "tray.quran"
+msgstr "Buka Al-Qur'an"
+
+msgid "tray.exit"
+msgstr "Keluar"
+
+msgid "cfg.title"
+msgstr "Pengaturan NoorGates"
+
+msgid "cfg.lang"
+msgstr "Bahasa / Language:"
+
+msgid "cfg.pomo_sec"
+msgstr "Timer Pomodoro"
+
+msgid "cfg.focus"
+msgstr "Fokus (menit):"
+
+msgid "cfg.short"
+msgstr "Istirahat Pendek (menit):"
+
+msgid "cfg.long"
+msgstr "Istirahat Panjang (menit):"
+
+msgid "cfg.sched"
+msgstr "Jadwal aktif:"
+
+msgid "cfg.sched_24h"
+msgstr "24 Jam (Tanpa batas jam)"
+
+msgid "cfg.sched_win"
+msgstr "Jam tertentu (Mulai - Selesai)"
+
+msgid "cfg.sched_hours"
+msgstr "Jam aktif (HH:MM):"
+
+msgid "cfg.overlay_sec"
+msgstr "Layar Penuh & Pengingat Alarm"
+
+msgid "cfg.lock_mode"
+msgstr "Mode tutup blok:"
+
+msgid "cfg.lock_free"
+msgstr "Bebas ditutup (ESC / Klik)"
+
+msgid "cfg.lock_timed"
+msgstr "Terkunci selama N detik"
+
+msgid "cfg.lock_math"
+msgstr "Soal Matematika"
+
+msgid "cfg.lock_secs"
+msgstr "Durasi kunci (detik):"
+
+msgid "cfg.math_topic"
+msgstr "Jenis soal:"
+
+msgid "cfg.ac_mode"
+msgstr "Tampil layar penuh:"
+
+msgid "cfg.ac_perm"
+msgstr "Permanen (sampai ditutup/event)"
+
+msgid "cfg.ac_timed"
+msgstr "Auto-close setelah N detik"
+
+msgid "cfg.ac_secs"
+msgstr "Auto-close (detik):"
+
+msgid "cfg.sound_rep"
+msgstr "Ulang suara (0 = terus):"
+
+msgid "cfg.remind_rep"
+msgstr "Ingatkan ulang (kali / 1m):"
+
+msgid "cfg.emergency"
+msgstr "Darurat tutup layar penuh: tekan Ctrl + Shift + X"
+
+msgid "cfg.save"
+msgstr "Simpan"
+
+msgid "cfg.cancel"
+msgstr "Batal"
+
+msgid "ov.alarm"
+msgstr "DING DONG!"
+
+msgid "ov.break"
+msgstr "WAKTUNYA ISTIRAHAT!"
+
+msgid "ov.prayer"
+msgstr "WAKTUNYA SHOLAT!"
+
+msgid "ov.free_hint"
+msgstr "Klik di mana saja atau tekan ENTER / ESC untuk mematikan"
+
+msgid "ov.unlocked_hint"
+msgstr "Waktu kunci selesai! Klik atau tekan ENTER / ESC untuk menutup"
+
+msgid "ov.locked_fmt"
+msgstr "Terkunci selama {n} detik lagi... (tidak dapat ditutup)"
+
+msgid "ov.wrong_math"
+msgstr "Jawaban salah! Coba lagi"
+
+msgid "ov.answer_prefix"
+msgstr "Jawaban:"
+
+msgid "ov.type_num"
+msgstr "ketik angka..."
+
+msgid "ov.del_key"
+msgstr "Hps"
+
+msgid "ov.ok_key"
+msgstr "OK"
+
+msgid "ov.shuffle"
+msgstr "Ganti Soal"
+
+msgid "qr.title"
+msgstr "NoorGates — Mushaf Al-Qur'an (Rasm Utsmani)"
+
+msgid "qr.mode_mushaf"
+msgstr "Mode: Mushaf"
+
+msgid "qr.mode_lines"
+msgstr "Mode: Per Baris"
+
+msgid "qr.sound_on"
+msgstr "Suara: ON"
+
+msgid "qr.sound_off"
+msgstr "Suara: OFF"
+
+msgid "qr.tajwid_on"
+msgstr "Tajwid: ON"
+
+msgid "qr.tajwid_off"
+msgstr "Tajwid: OFF"
+
+msgid "qr.trans_on"
+msgstr "Terjemahan: ON"
+
+msgid "qr.trans_off"
+msgstr "Terjemahan: OFF"
+
+msgid "qr.style_madinah"
+msgstr "Gaya: Madinah"
+
+msgid "qr.style_kudus"
+msgstr "Gaya: Kudus"
+
+msgid "qr.bookmark"
+msgstr "★ Tandai"
+
+msgid "qr.next_page"
+msgstr "< Halaman Berikutnya"
+
+msgid "qr.prev_page"
+msgstr "Halaman Sebelumnya >"
+
+msgid "qr.ctx_mark_ayah"
+msgstr "★ Tandai Ayat ini"
+
+msgid "qr.ctx_mark_page"
+msgstr "★ Tandai Halaman ini"
+
+msgid "qr.ctx_clear"
+msgstr "Hapus Penanda"
+
+msgid "snd.chime"
+msgstr "Melodi Chime (Bel Tabung)"
+
+msgid "snd.classic"
+msgstr "Alarm Klasik"
+
+msgid "snd.soft"
+msgstr "Bel Lembut"
+
+msgid "snd.ding"
+msgstr "Ting Lembut (Chime)"
+
+msgid "snd.mech"
+msgstr "Bel Mekanik"
+
+msgid "snd.silent"
+msgstr "Tanpa Suara (Hening)"
+
+msgid "snd.custom"
+msgstr "File Custom (MP3/WAV/...)"
+
+msgid "ui.chip_10s"
+msgstr "10d"
+
+msgid "prayer.imsak"
+msgstr "Imsak"
+
+msgid "prayer.subuh"
+msgstr "Subuh"
+
+msgid "prayer.terbit"
+msgstr "Terbit"
+
+msgid "prayer.dhuha"
+msgstr "Dhuha"
+
+msgid "prayer.zuhur"
+msgstr "Zuhur"
+
+msgid "prayer.ashar"
+msgstr "Ashar"
+
+msgid "prayer.maghrib"
+msgstr "Maghrib"
+
+msgid "prayer.isya"
+msgstr "Isya'"
+
+msgid "st.permanent"
+msgstr "Permanen"
+
+msgid "st.pomo_stopped"
+msgstr "Pomodoro dihentikan."
+
+msgid "st.pomo_stopped_pill"
+msgstr "Pomodoro dihentikan dari pill."
+
+msgid "st.alarm_deleted"
+msgstr "Alarm dipilih dihapus."
+
+msgid "st.alarms_cleared"
+msgstr "Semua alarm tambahan dikosongkan."
+
+msgid "st.alarm_done"
+msgstr "Alarm selesai. Siap untuk jadwal berikutnya."
+
+msgid "st.custom_prefix"
+msgstr "File custom:"
+
+msgid "st.custom_selected"
+msgstr "File custom dipilih:"
+
+msgid "cfg.math_mixed"
+msgstr "Campuran (+, -, ×, ÷)"
+
+msgid "cfg.math_addsub"
+msgstr "Penjumlahan & Pengurangan"
+
+msgid "cfg.math_mul"
+msgstr "Perkalian"
+
+msgid "cfg.math_div"
+msgstr "Pembagian"
+
+msgid "cfg.math_pow"
+msgstr "Pangkat, Akar & Log"
+
+msgid "cfg.math_int"
+msgstr "Integral Tentu"
+
+msgid "cfg.math_mat"
+msgstr "Matriks 2×2 (Det & Trace)"
+
+msgid "cfg.math_calc"
+msgstr "Equation Lengkap (∫, ∑, lim, C, Matriks)"
+
+msgid "cfg.prayer_sec"
+msgstr "Lokasi & Metode Waktu Shalat"
+
+msgid "cfg.loc_mode"
+msgstr "Mode lokasi:"
+
+msgid "cfg.loc_city"
+msgstr "Pilih Kota (Internasional)"
+
+msgid "cfg.loc_auto"
+msgstr "Deteksi Lokasi Saat Ini (Otomatis)"
+
+msgid "cfg.loc_manual"
+msgstr "Masukkan Koordinat Manual"
+
+msgid "cfg.city"
+msgstr "Kota:"
+
+msgid "cfg.detect_btn"
+msgstr "Deteksi Lokasi Sekarang"
+
+msgid "cfg.loc_name"
+msgstr "Nama lokasi:"
+
+msgid "cfg.lat"
+msgstr "Latitude:"
+
+msgid "cfg.lon"
+msgstr "Longitude:"
+
+msgid "cfg.tz"
+msgstr "Zona waktu (UTC):"
+
+msgid "cfg.method"
+msgstr "Metode hitung:"
+
+msgid "cfg.asr"
+msgstr "Mazhab Ashar:"
+
+msgid "cfg.asr_shafii"
+msgstr "Standar (Syafi'i / Maliki / Hanbali)"
+
+msgid "cfg.asr_hanafi"
+msgstr "Hanafi (Bayangan 2x)"
+
+msgid "cfg.general_sec"
+msgstr "Umum & Bahasa"
+
+msgid "cfg.detect_ok"
+msgstr "Lokasi terdeteksi"
+
+msgid "cfg.detect_fail"
+msgstr "Gagal Deteksi Lokasi"
+
+msgid "cfg.coord_err"
+msgstr "Masukkan Latitude (-90..90), Longitude (-180..180), dan UTC offset (-12..14) yang valid."
+
+msgid "ui.repeat_once"
+msgstr "Sekali saja"
+
+msgid "ui.repeat_daily"
+msgstr "Setiap hari"
+
+msgid "ui.repeat_days"
+msgstr "Hari tertentu"
+
+msgid "ui.time_hint"
+msgstr "Ketik durasi (5m) atau jam (07:30)"
+
+msgid "cfg.time_fmt"
+msgstr "Format waktu:"
+
+msgid "cfg.time_24h"
+msgstr "24 Jam (15:30)"
+
+msgid "cfg.time_12h"
+msgstr "12 Jam (03:30 PM)"
+
+msgid "ui.mode_countdown"
+msgstr "Countdown"
+
+msgid "ui.mode_alarm"
+msgstr "Jam Alarm"
+
+msgid "ui.countdown_hint"
+msgstr "Timer hitung mundur (mis. 10s, 5m, 1h30m)"

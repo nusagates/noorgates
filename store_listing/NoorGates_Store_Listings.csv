@@ -3,31 +3,31 @@ Title,NoorGates,NoorGates
 Description,"NoorGates adalah aplikasi desktop Windows ringan untuk menemani ibadah dan produktivitas harian Anda. Dirancang dengan tampilan bersih dan ramah mata, NoorGates menggabungkan jadwal shalat resmi, pengingat alarm layar penuh, timer fokus Pomodoro, dan Mushaf Al-Qur'an digital dalam satu aplikasi.
 
 Fitur Utama:
-• Jadwal Shalat Akurat: Mendukung jadwal shalat 8 waktu (Imsak, Subuh, Terbit, Dhuha, Zuhur, Ashar, Maghrib, Isya) dengan pilihan kota di Indonesia.
-• Mushaf Al-Qur'an 604 Halaman: Tampilan Rasm Utsmani lengkap dengan mode Tajwid berwarna, terjemahan Indonesia, dan animasi membalik halaman 3D yang realistis.
-• Timer Fokus Pomodoro & Alarm Kustom: Atur durasi kerja dan istirahat sesuai kebutuhan (default 25/5 menit), dilengkapi tombol cepat dan daftar alarm aktif.
-• Animasi Pengingat Layar Penuh: Tampilan animasi khusus saat waktu shalat tiba maupun saat waktu istirahat Pomodoro agar Anda tidak melewatkan momen penting.
+• Jadwal Shalat Internasional: Mendukung jadwal shalat 8 waktu (Imsak, Subuh, Terbit, Dhuha, Zuhur, Ashar, Maghrib, Isya) dengan kota Indonesia & dunia, deteksi lokasi otomatis, koordinat manual, 7 metode hitung (Kemenag, MWL, ISNA, Umm al-Qura, Egyptian, Karachi, Diyanet), dan mazhab Ashar (Syafi'i/Hanafi).
+• Mushaf Al-Qur'an 604 Halaman: Tampilan Rasm Utsmani (gaya Madinah & Kudus) lengkap dengan mode Tajwid berwarna, penanda bacaan per ayat/halaman, terjemahan Indonesia, dan animasi membalik halaman 3D yang realistis.
+• Timer Fokus Pomodoro & Alarm Kustom: Mode Countdown dan Alarm Jam dengan picker waktu, opsi pengulangan (sekali, harian, atau hari tertentu), format 12/24 jam, durasi & jadwal aktif Pomodoro (24 jam atau rentang jam tertentu), ulang suara, serta pengingat ulang.
+• Animasi Pengingat Layar Penuh: Tampilan animasi khusus saat waktu shalat tiba maupun saat waktu istirahat Pomodoro, dengan opsi kunci waktu/soal matematika, auto-close, serta pintasan darurat Ctrl + Shift + X untuk menutup paksa kapan saja.
 • Widget Mengambang & System Tray: Pantau hitung mundur waktu shalat berikutnya atau timer Pomodoro langsung dari layar desktop tanpa mengganggu pekerjaan.
 • Suara Alarm Pilihan & Kustom: Pilih nada bawaan atau gunakan file audio MP3/WAV favorit Anda sendiri.","NoorGates is a lightweight Windows desktop companion designed to balance daily worship and focused productivity. With a clean, distraction-free interface, NoorGates brings together accurate prayer schedules, fullscreen alarm reminders, a customizable Pomodoro timer, and a 604-page digital Al-Qur'an Mushaf in one native app.
 
 Key Features:
-• Accurate Prayer Schedule: Displays 8 daily prayer times (Imsak, Fajr, Sunrise, Dhuha, Dhuhr, Asr, Maghrib, Isha) with automatic countdowns and city selection.
-• 604-Page Al-Qur'an Mushaf: Rasm Utsmani layout with color-coded Tajwid mode, translation support, and realistic 3D page-flip animations.
-• Customizable Pomodoro & Multi-Alarm: Adjust focus and break durations (default 25/5 min) alongside quick timers and an active alarm list.
-• Fullscreen Reminder Animations: Dedicated fullscreen visual alerts for prayer times and Pomodoro breaks so you never miss a moment.
+• Accurate Global Prayer Schedule: Displays 8 daily prayer times (Imsak, Fajr, Sunrise, Dhuha, Dhuhr, Asr, Maghrib, Isha) with Indonesian & international cities, auto-detect location, manual coordinates, 7 calculation methods (Kemenag, MWL, ISNA, Umm al-Qura, Egyptian, Karachi, Diyanet), and Asr juristic options.
+• 604-Page Al-Qur'an Mushaf: Rasm Uthmani layout (Madinah & Kudus styles) with color-coded Tajwid mode, ayah/page bookmarks, translation support, and realistic 3D page-flip animations.
+• Customizable Pomodoro & Multi-Alarm: Dual Countdown & Alarm Clock picker modes, repeat options (Once, Every day, Specific days), 12h/24h time format, adjustable focus/break durations and active hours, sound repeats, and snooze reminders.
+• Fullscreen Reminder Animations: Dedicated fullscreen visual alerts for prayer times and Pomodoro breaks with optional timed lock/math challenge, auto-close, and an emergency Ctrl + Shift + X shortcut to force-dismiss anytime.
 • Floating Widget & System Tray: Keep track of the next prayer countdown or active Pomodoro session right on your desktop.
 • Custom & Preset Alarm Sounds: Choose from built-in chimes or load your own MP3/WAV audio files."
-ReleaseNotes,"Rilis perdana NoorGates v1.0.0 untuk Windows:
-- Jadwal shalat harian dengan dukungan pilihan kota.
-- Mushaf Al-Qur'an Rasm Utsmani 604 halaman dengan mode Tajwid & animasi 3D flip.
-- Timer Pomodoro yang dapat disesuaikan dan daftar alarm kustom.
-- Animasi pengingat layar penuh untuk waktu shalat dan istirahat Pomodoro.
-- Widget desktop mengambang dan dukungan system tray.","Initial release of NoorGates v1.0.0 for Windows:
-- Daily prayer schedule with city selection and countdown.
-- 604-page Rasm Utsmani Al-Qur'an Mushaf with Tajwid mode and 3D page flip.
-- Customizable Pomodoro timer and custom alarm manager.
-- Fullscreen reminder animations for prayer times and Pomodoro breaks.
-- Floating desktop widget and system tray integration."
+ReleaseNotes,"Pembaruan NoorGates v1.1.0 untuk Windows:
+- Multi-bahasa Inggris (default) & Indonesia berbasis GNU Gettext (.po).
+- Lokasi shalat internasional: 77+ kota dunia, deteksi lokasi otomatis, koordinat manual, 7 metode hitung & mazhab Ashar.
+- Mode Countdown vs Jam Alarm dengan Time Picker, pengulangan harian/hari tertentu, serta format waktu 12/24 jam.
+- Mushaf gaya Kudus & penanda (bookmark) level ayat/halaman lewat klik kanan.
+- Suara alarm bawaan baru berlisensi CC0 Public Domain.","NoorGates v1.1.0 Update for Windows:
+- Multi-language support: English (default) & Indonesian (.po localization).
+- Global prayer times: 77+ international cities, auto-detect location, manual coordinates, 7 calculation methods & Asr juristic options.
+- Dual Countdown & Alarm Clock time picker modes, repeat schedules (Once, Daily, Specific days), and 12h/24h time format.
+- Kudus Mushaf style and right-click ayah/page bookmarking.
+- Built-in CC0 Public Domain alarm chimes and bells."
 Feature1,Jadwal shalat harian 8 waktu (Imsak hingga Isya) dengan hitung mundur otomatis,8-row daily prayer schedule with automatic next-prayer countdown
 Feature2,Mushaf Al-Qur'an 604 halaman Rasm Utsmani dengan mode Tajwid dan terjemahan,604-page Rasm Utsmani Al-Qur'an Mushaf with Tajwid highlighting and translation
 Feature3,Timer Pomodoro yang dapat disesuaikan (fokus & istirahat) dengan kontrol cepat,Customizable Pomodoro focus and break timer with quick presets

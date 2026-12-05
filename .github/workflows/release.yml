@@ -39,6 +39,16 @@ jobs:
           Copy-Item "target\release\noorgates.exe" "release_dist\NoorGates-windows-x64.exe"
           Compress-Archive -Path "release_dist\NoorGates-windows-x64.exe" -DestinationPath "release_dist\NoorGates-windows-x64-portable.zip" -Force
 
+          # Package unsigned MSIX for Microsoft Store upload
+          New-Item -ItemType Directory -Force -Path msix_stage\assets | Out-Null
+          Copy-Item "target\release\noorgates.exe" "msix_stage\noorgates.exe"
+          Copy-Item "AppxManifest.xml" "msix_stage\AppxManifest.xml"
+          Copy-Item "assets\*.png" "msix_stage\assets\"
+          $makeappx = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin" -Filter "makeappx.exe" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "\\x64\\" } | Select-Object -Last 1 -ExpandProperty FullName
+          if ($makeappx) {
+            & $makeappx pack /d msix_stage /p "release_dist\NoorGates_1.1.0.0_x64.msix" /o
+          }
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -47,3 +57,4 @@ jobs:
           files: |
             release_dist/NoorGates-windows-x64.exe
             release_dist/NoorGates-windows-x64-portable.zip
+            release_dist/NoorGates_*.msix

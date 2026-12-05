@@ -1,6 +1,9 @@
 #[cfg(target_os = "windows")]
 mod win32_widget {
-    use crate::imsakiyah::{CITIES, calculate_schedule, next_prayer_info};
+    use crate::imsakiyah::{
+        active_location_name, calculate_schedule_for_active, next_prayer_info_for_active,
+        prayer_label,
+    };
     use chrono::Local;
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
@@ -34,6 +37,7 @@ mod win32_widget {
     const HTCAPTION: usize = 2;
 
     struct WidgetState {
+        #[allow(dead_code)]
         city_idx: Arc<AtomicUsize>,
         is_open: Arc<AtomicBool>,
     }
@@ -178,7 +182,7 @@ mod win32_widget {
         }
     }
 
-    unsafe fn paint_widget(hdc: *mut core::ffi::c_void, state: &WidgetState) {
+    unsafe fn paint_widget(hdc: *mut core::ffi::c_void, _state: &WidgetState) {
         unsafe {
             let mem_dc = CreateCompatibleDC(hdc);
             let mem_bmp = CreateCompatibleBitmap(hdc, WIDGET_W, WIDGET_H);
@@ -217,10 +221,9 @@ mod win32_widget {
             let font_cd = CreateFontW(17, 0, 0, 0, FW_BOLD as i32, 0, 0, 0, 0, 0, 0, 0, 0, face.as_ptr());
             let font_strip = CreateFontW(13, 0, 0, 0, FW_BOLD as i32, 0, 0, 0, 0, 0, 0, 0, 0, face.as_ptr());
 
-            let idx = state.city_idx.load(Ordering::SeqCst);
-            let city = CITIES.get(idx).unwrap_or(&CITIES[0]);
+            let loc_name = active_location_name();
             let now = Local::now();
-            let sched = calculate_schedule(now.date_naive(), city);
+            let sched = calculate_schedule_for_active(now.date_naive());
 
             let prev_font = SelectObject(mem_dc, font_small);
             SetTextColor(mem_dc, mint_text);
@@ -230,7 +233,7 @@ mod win32_widget {
                 right: WIDGET_W - 36,
                 bottom: 26,
             };
-            let mut city_w = to_wide(city.name);
+            let mut city_w = to_wide(&loc_name);
             DrawTextW(mem_dc, city_w.as_mut_ptr(), -1, &mut city_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
             // Close button 'X'
@@ -245,7 +248,8 @@ mod win32_widget {
             DrawTextW(mem_dc, close_w.as_mut_ptr(), -1, &mut close_rect, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
             // Next prayer + countdown
-            if let Ok((name, target_dt, _)) = next_prayer_info(now, city) {
+            if let Ok((name, target_dt, _)) = next_prayer_info_for_active(now) {
+                let disp_name = prayer_label(name);
                 let rem = target_dt.signed_duration_since(now).num_seconds().max(0);
                 let h = rem / 3600;
                 let m = (rem % 3600) / 60;
@@ -259,7 +263,7 @@ mod win32_widget {
                     right: WIDGET_W - 14,
                     bottom: 64,
                 };
-                let mut prayer_w = to_wide(&format!("{name} {}", target_dt.format("%H:%M")));
+                let mut prayer_w = to_wide(&format!("{disp_name} {}", crate::i18n::format_hm(target_dt.time())));
                 DrawTextW(mem_dc, prayer_w.as_mut_ptr(), -1, &mut prayer_rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
                 SelectObject(mem_dc, font_cd);
@@ -278,11 +282,15 @@ mod win32_widget {
             SelectObject(mem_dc, font_strip);
             SetTextColor(mem_dc, dark_text);
             let strip = format!(
-                "Subuh {}  |  Ashar {}  |  Maghrib {}  |  Isya {}",
-                sched.subuh.format("%H:%M"),
-                sched.ashar.format("%H:%M"),
-                sched.maghrib.format("%H:%M"),
-                sched.isya.format("%H:%M"),
+                "{} {}  |  {} {}  |  {} {}  |  {} {}",
+                prayer_label("Subuh"),
+                crate::i18n::format_hm(sched.subuh),
+                prayer_label("Ashar"),
+                crate::i18n::format_hm(sched.ashar),
+                prayer_label("Maghrib"),
+                crate::i18n::format_hm(sched.maghrib),
+                prayer_label("Isya'"),
+                crate::i18n::format_hm(sched.isya),
             );
             let mut strip_rect = RECT {
                 left: 8,

@@ -1,0 +1,21 @@
+All alarm sound presets in this folder are derived from Creative Commons Zero (CC0 1.0 Universal - Public Domain) audio files on Wikimedia Commons:
+
+1. chime_melody.mp3
+   Source: File:415061 gsb1039 clock-chime-tubebells-handbells-vibes.wav (Wikimedia Commons)
+   License: CC0 1.0 Universal (Public Domain Dedication)
+
+2. classic_alarm.mp3
+   Source: File:Alarm Clock (Directory.Audio).mp3 (Wikimedia Commons)
+   License: CC0 1.0 Universal (Public Domain Dedication)
+
+3. soft_bell.mp3
+   Source: File:Chime (1) Sample.wav (Wikimedia Commons)
+   License: CC0 1.0 Universal (Public Domain Dedication)
+
+4. gentle_ding.mp3
+   Source: File:Airplane Chime Sound Effect.ogg (Wikimedia Commons)
+   License: CC0 1.0 Universal (Public Domain Dedication)
+
+5. mechanical_bell.mp3
+   Source: File:Mechanical Clock Ring (Directory.Audio).mp3 (Wikimedia Commons)
+   License: CC0 1.0 Universal (Public Domain Dedication)

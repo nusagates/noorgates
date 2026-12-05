@@ -12,8 +12,8 @@ Aplikasi desktop Windows ringan untuk menemani ibadah dan produktivitas harian A
 
 - **Jadwal Shalat 8 Waktu:** Imsak, Subuh, Terbit, Dhuha, Zuhur, Ashar, Maghrib, dan Isya dengan hitung mundur otomatis & pilihan kota.
 - **Mushaf Al-Qur'an 604 Halaman:** Rasm Utsmani standar Madinah dengan mode Tajwid berwarna, terjemahan Indonesia, dan animasi balik halaman 3D.
-- **Timer Pomodoro & Alarm Kustom:** Durasi kerja/istirahat dapat disesuaikan (default 25/5 menit) plus daftar alarm aktif.
-- **Animasi Pengingat Layar Penuh:** Tampilan animasi khusus saat waktu shalat tiba maupun saat istirahat Pomodoro.
+- **Timer Pomodoro & Alarm Kustom:** Durasi kerja/istirahat & jadwal aktif (24 jam atau jam tertentu) dapat disesuaikan, plus daftar alarm aktif dengan pengingat ulang.
+- **Animasi Pengingat Layar Penuh:** Tampilan animasi khusus saat waktu shalat tiba maupun saat istirahat Pomodoro (dilengkapi mode kunci waktu / soal matematika, opsi *auto-close*, dan pintasan darurat **`Ctrl + Shift + X`** untuk menutup paksa kapan saja).
 - **Widget Mengambang & System Tray:** Pantau hitung mundur langsung dari desktop.
 - **Suara Alarm Pilihan & Kustom:** Gunakan nada bawaan atau file audio MP3/WAV sendiri.
 
